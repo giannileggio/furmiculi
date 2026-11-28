@@ -346,7 +346,9 @@ models_cmd = ["aider", "--list-models"]  # optional: what the form offers
 `headless` and `interactive` are argv lists with `{prompt}` and `{id}`
 placeholders. No shell is involved, so prompts need no quoting. A task's
 `model` (else the agent's `model`) fills `{model}` in `model_args`; with
-neither, nothing is added and the agent picks its own model.
+neither, nothing is added and the agent picks its own model. A line with
+neither `{prompt}` nor `{prompt_file}` is refused when the config is read — the
+agent would run with nothing to do.
 
 `models_cmd` is how the dashboard asks the agent which models it can run, for
 the **Model** box in its task form: it runs the command (20 seconds at most)

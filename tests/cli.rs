@@ -2335,25 +2335,25 @@ fn furmi_models_prints_each_agents_list_and_explains_an_empty_one() {
 agent = "asks"
 
 [agents.asks]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 model_args = ["--model", "{{model}}"]
 model = "asks/default"
 models_cmd = ["cat", "{path}"]
 
 [agents.mute]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 
 [agents.pi]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 
 [agents.opencode]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 "#,
             path = models.display()
@@ -2399,8 +2399,8 @@ fn furmi_models_refresh_asks_again_and_rewrites_the_cache() {
         home.path().join("config.toml"),
         format!(
             r#"[agents.asks]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 "#,
             path = models.display()

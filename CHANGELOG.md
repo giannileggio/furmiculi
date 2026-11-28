@@ -6,6 +6,13 @@ lists what changed between them.
 
 ## Unreleased
 
+Agents and tasks
+
+- A preset whose `headless` or `interactive` argv has no `{prompt}` (nor a
+  `{prompt_file}`) is refused: the task used to run the agent with no prompt at
+  all, exit 0 and archive `done` having changed nothing. `furmi doctor` and
+  `furmi validate` both report it, naming the preset and the line.
+
 ## 0.10.0
 
 Dashboard
