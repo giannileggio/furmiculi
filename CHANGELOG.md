@@ -6,6 +6,19 @@ lists what changed between them.
 
 ## Unreleased
 
+Runner
+
+- A headless attempt enforces its own `timeout`. The runner still reaps a
+  timed-out task, but it may not be there — killed, or never started again —
+  and `furmi exec` used to wait with no deadline of its own: an agent hung on a
+  provider that stopped answering sat in `child.wait()` for days. It now waits
+  for the agent until the deadline, stops its process group (SIGTERM, then
+  SIGKILL after the same 5 seconds) and records `timed out after <timeout>` with
+  no exit code, the same record the reaper writes, keeping the log written so
+  far. To do that a headless agent runs in a process group of its own, so the
+  signals the reaper and tmux send to the window are passed on to it.
+  Interactive sessions are unchanged: they wait for the human.
+
 ## 0.10.0
 
 Dashboard

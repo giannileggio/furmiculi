@@ -154,6 +154,19 @@ impl Env {
         self.field(id, "status").unwrap()
     }
 
+    /// Runs `furmi exec` for `id` the way the runner's tmux window would, with
+    /// no runner or polling loop anywhere.
+    fn exec(&self, id: &str) -> (Output, PathBuf) {
+        let status = self.home.path().join(format!("logs/{id}.1.exit"));
+        let out = self
+            .furmi()
+            .args(["exec", id, "--status-file"])
+            .arg(&status)
+            .output()
+            .unwrap();
+        (out, status)
+    }
+
     fn tmux_kill_server(&self) {
         let _ = Command::new("tmux")
             .arg("kill-server")
@@ -466,6 +479,73 @@ fn a_timeout_stops_the_agent_and_everything_it_started() {
     wait_for("the sleep to be killed", Duration::from_secs(10), || {
         !alive(pid.trim())
     });
+}
+
+#[test]
+fn exec_stops_a_headless_attempt_at_its_timeout_with_no_runner() {
+    // The runner enforces `timeout`, but it may not be there: killed, or never
+    // started again after a reboot. Then nothing enforced it, and an agent
+    // waiting on a provider that stopped answering sat in `child.wait()` for
+    // days. The attempt stops itself now.
+    let env = Env::new("");
+    add_command(
+        &env,
+        "own-timeout",
+        "echo working; sleep 300 & echo $! > \"$FURMI_HOME/pid.txt\"; wait",
+        &["--timeout", "2s"],
+    );
+
+    let started = Instant::now();
+    let (out, status) = env.exec("own-timeout");
+    let took = started.elapsed();
+
+    assert!(!out.status.success(), "a timed-out attempt exits non-zero");
+    assert!(
+        took >= Duration::from_secs(2),
+        "stopped before its timeout: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(30),
+        "the timeout never fired: {took:?}"
+    );
+    // The record the reaper would have written: a timeout, no exit code.
+    assert_eq!(std::fs::read_to_string(&status).unwrap(), "timed out");
+    // What it printed before the deadline is kept, and the end of the log says
+    // why it stopped.
+    let log = std::fs::read_to_string(env.home.path().join("logs/own-timeout.1.log")).unwrap();
+    assert!(log.contains("working"), "{log}");
+    assert!(log.contains("timed out after 2s"), "{log}");
+    // The whole group went, not just the shell that was waited on.
+    let pid = std::fs::read_to_string(env.home.path().join("pid.txt")).unwrap();
+    wait_for("the sleep to be killed", Duration::from_secs(10), || {
+        !alive(pid.trim())
+    });
+}
+
+#[test]
+fn an_interactive_attempt_is_never_timed_out() {
+    // `timeout` is for headless attempts only: an interactive session waits
+    // for the human in `furmi exec` as it does in the reaper.
+    let env = Env::new("");
+    env.add(
+        "chatty",
+        "sleep 3",
+        &["--mode", "interactive", "--timeout", "1s"],
+    );
+
+    let started = Instant::now();
+    let (out, status) = env.exec("chatty");
+    let took = started.elapsed();
+
+    assert!(
+        out.status.success(),
+        "an interactive session ends with its agent: {out:?}"
+    );
+    assert!(
+        took >= Duration::from_secs(3),
+        "the timeout cut an interactive session short: {took:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&status).unwrap(), "exit 0");
 }
 
 #[test]

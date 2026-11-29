@@ -3,9 +3,10 @@
 //! ended for the runner to reap.
 
 use std::io::{Read, Write};
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ use crate::fsutil;
 use crate::home::Home;
 use crate::spec::Mode;
 use crate::task::Task;
+use crate::tmux;
 
 use super::usage::Stream;
 
@@ -27,6 +29,12 @@ use super::usage::Stream;
 /// [`Stream`]): token/cost usage goes next to the status, at
 /// [`usage_file_for`], and a failed run reported only in an event stream
 /// still ends up as a failure.
+///
+/// A headless attempt enforces its own `timeout`: waiting for the runner to
+/// reap it isn't enough, since the runner may be gone (or never come back) and
+/// the agent can hang for ever on a provider that stopped answering. The
+/// reaper's timeout stays the normal path, and the backstop for a `furmi exec`
+/// that died before it could record anything.
 pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
     let spawned = (|| {
         let config = Config::load(&home.config_path())?;
@@ -84,26 +92,31 @@ pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
         if eff.run.is_some() {
             cmd.stdin(Stdio::null());
         }
+        // A headless agent leads a process group of its own, so stopping it
+        // at its deadline leaves `furmi exec` (the leader of the pane's own
+        // group) alive to record how the attempt ended. An interactive
+        // session keeps the pane's group: it needs the tty's foreground.
+        if eff.mode == Mode::Headless {
+            cmd.process_group(0);
+        }
         let child = cmd
             .spawn()
             .with_context(|| format!("starting `{}`", argv[0]))?;
-        Ok::<_, anyhow::Error>((child, eff.mode, eff.run.is_none(), logged))
+        // The deadline runs from the spawn: it is the agent's time, not the
+        // runner's, that `timeout` bounds.
+        let deadline = (eff.mode == Mode::Headless).then(|| Instant::now() + eff.timeout);
+        Ok::<_, anyhow::Error>((child, eff, deadline, logged))
     })();
     let (exit, usage) = match spawned {
-        Ok((mut child, mode, is_agent, logged)) => {
-            // Ctrl-C / Ctrl-\ in the window are meant for the agent; this
-            // process must outlive it to record the status. Ignoring them
-            // only after the spawn keeps the child's handlers default.
-            // SAFETY: plain libc calls with valid constants.
-            unsafe {
-                libc::signal(libc::SIGINT, libc::SIG_IGN);
-                libc::signal(libc::SIGQUIT, libc::SIG_IGN);
-            }
-            let tees = (mode == Mode::Headless).then(|| {
+        Ok((mut child, eff, deadline, logged)) => {
+            install_signal_handlers(&child, eff.mode);
+            let mut streamed = None;
+            let tees = (eff.mode == Mode::Headless).then(|| {
                 let log = Arc::new(Mutex::new(StreamedLog::create(
                     &status_file.with_extension("log"),
                     logged,
                 )));
+                streamed = Some(log.clone());
                 let stdout = child.stdout.take().expect("piped for headless mode");
                 let stderr = child.stderr.take().expect("piped for headless mode");
                 (
@@ -111,20 +124,37 @@ pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
                     tee(stderr, std::io::stderr(), log, false),
                 )
             });
-            let status = child.wait().context("waiting for the agent")?;
+            let ended = wait_for_agent(&mut child, deadline).context("waiting for the agent")?;
             // The child exiting is what decides the run. The tees only add
             // what it printed: a process it left behind holding the pipes
             // open must not keep the exit record from being written.
             let captured = tees.and_then(collect_tees);
-            let exit = match (status.code(), status.signal()) {
-                (Some(code), _) => Exit::Code(code),
-                (None, Some(sig)) => Exit::Signal(sig),
-                (None, None) => Exit::Code(1),
+            let exit = match ended {
+                // Stopped at its own deadline: the record says so, instead of
+                // the signal the kill happened to leave behind.
+                Ending::TimedOut => {
+                    let note = format!(
+                        "\n[furmi] timed out after {}: stopped the agent\n",
+                        crate::duration::format(eff.timeout)
+                    );
+                    eprintln!("error: {}", note.trim());
+                    if let Some(log) = streamed
+                        && let Ok(mut log) = log.lock()
+                    {
+                        log.write(note.as_bytes());
+                    }
+                    Exit::TimedOut
+                }
+                Ending::Exited(status) => match (status.code(), status.signal()) {
+                    (Some(code), _) => Exit::Code(code),
+                    (None, Some(sig)) => Exit::Signal(sig),
+                    (None, None) => Exit::Code(1),
+                },
             };
             // A command's output is its own business: JSON it happens to print
             // is neither token usage nor a report of failure.
             let stream = captured
-                .filter(|_| is_agent)
+                .filter(|_| eff.run.is_none())
                 .map(|out| Stream::parse(&out))
                 .unwrap_or_default();
             let exit = recorded_exit(exit, &stream);
@@ -153,8 +183,122 @@ pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
     fsutil::write_atomic(status_file, exit.to_string())?;
     Ok(match exit {
         Exit::Code(c) => ExitCode::from(c.clamp(0, 255) as u8),
-        Exit::Signal(_) => ExitCode::FAILURE,
+        Exit::Signal(_) | Exit::TimedOut => ExitCode::FAILURE,
     })
+}
+
+/// How long [`wait_for_agent`] sleeps between checks of the agent: a deadline
+/// is noticed within a tenth of a second, without spinning.
+const WAIT_POLL: Duration = Duration::from_millis(100);
+
+/// The agent's process group, for [`on_signal`].
+static AGENT_PGID: AtomicI32 = AtomicI32::new(0);
+
+/// Set when the attempt is being stopped from outside: the reaper has timed
+/// it out and is stopping the window.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+
+/// Passes a signal on to the agent's process group, and remembers that the
+/// attempt is being stopped. Runs in signal context, so it calls nothing but
+/// `kill`, which is async-signal-safe.
+extern "C" fn on_signal(signal: libc::c_int) {
+    let pgid = AGENT_PGID.load(Ordering::Relaxed);
+    if pgid > 0 {
+        // SAFETY: kill is async-signal-safe.
+        unsafe { libc::kill(-pgid, signal) };
+    }
+    if signal == libc::SIGHUP {
+        // The window is gone (tmux lost its server, or the terminal was
+        // closed): this process goes with it, recording nothing, so the
+        // runner requeues the attempt as an interruption rather than a
+        // failure. Before the agent had a group of its own it was hung up on
+        // along with this process; passing it on keeps that.
+        // SAFETY: resetting a disposition and re-raising are
+        // async-signal-safe.
+        unsafe {
+            libc::signal(libc::SIGHUP, libc::SIG_DFL);
+            libc::raise(libc::SIGHUP);
+        }
+        return;
+    }
+    // A Ctrl-C the agent is free to handle. A SIGTERM means the attempt is
+    // over: `furmi exec` is the one that gets the reaper's signals now that
+    // the agent is out of its group, and it has an exit to record.
+    if signal == libc::SIGTERM {
+        STOPPING.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Decides what a signal sent to this process (`furmi exec`) means.
+///
+/// Interactive: Ctrl-C and Ctrl-\ are the agent's, and this process must
+/// outlive it to record the status, so they are ignored. Headless: the agent
+/// leads a group of its own, out of reach of the signals the reaper and tmux
+/// send to the window, so they are passed on to it (see [`on_signal`]).
+///
+/// Installing the handlers only after the spawn keeps the child's own
+/// dispositions default, as it inherits them across `exec`.
+fn install_signal_handlers(child: &Child, mode: Mode) {
+    // SAFETY: plain libc calls with valid constants; the handler only calls
+    // `kill` and touches atomics.
+    unsafe {
+        match mode {
+            Mode::Interactive => {
+                libc::signal(libc::SIGINT, libc::SIG_IGN);
+                libc::signal(libc::SIGQUIT, libc::SIG_IGN);
+            }
+            Mode::Headless => {
+                AGENT_PGID.store(child.id() as i32, Ordering::Relaxed);
+                let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                for sig in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
+                    libc::signal(sig, handler);
+                }
+            }
+        }
+    }
+}
+
+/// How a wait for the agent ended.
+enum Ending {
+    Exited(ExitStatus),
+    /// It outlived its `timeout`: it has been stopped, and the attempt is
+    /// recorded as timed out.
+    TimedOut,
+}
+
+/// Waits for the agent: its exit status, or [`Ending::TimedOut`] once
+/// `deadline` passes with it still running.
+///
+/// No deadline (an interactive session) waits for as long as the human takes:
+/// `timeout` is for headless attempts only, here as in the reaper.
+fn wait_for_agent(child: &mut Child, deadline: Option<Instant>) -> Result<Ending> {
+    let Some(deadline) = deadline else {
+        return Ok(Ending::Exited(child.wait()?));
+    };
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Ending::Exited(status));
+        }
+        if STOPPING.load(Ordering::Relaxed) {
+            // Stopped from outside: the agent's group has the signal (see
+            // `on_signal`), and the grace the reaper would give it is ours to
+            // count out.
+            return Ok(Ending::Exited(stop_agent(child)?));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            stop_agent(child)?;
+            return Ok(Ending::TimedOut);
+        }
+        std::thread::sleep(left.min(WAIT_POLL));
+    }
+}
+
+/// Stops the agent's process group (SIGTERM, then SIGKILL after the grace the
+/// reaper gives it) and reaps it, so nothing it started is left running.
+fn stop_agent(child: &mut Child) -> std::io::Result<ExitStatus> {
+    tmux::stop_group(child.id() as i32, tmux::STOP_GRACE);
+    child.wait()
 }
 
 /// Most of an attempt's output kept in its log file: a runaway agent can't
@@ -285,6 +429,10 @@ fn collect_tees((out, err): (Tee, Tee)) -> Option<Vec<u8>> {
 pub(super) enum Exit {
     Code(i32),
     Signal(i32),
+    /// The attempt outlived its `timeout` and `furmi exec` stopped it. No
+    /// process ever exits with this: the record is how the timeout reaches
+    /// the runner, whether or not one was there to enforce it.
+    TimedOut,
 }
 
 impl std::fmt::Display for Exit {
@@ -292,6 +440,7 @@ impl std::fmt::Display for Exit {
         match self {
             Exit::Code(c) => write!(f, "exit {c}"),
             Exit::Signal(s) => write!(f, "signal {s}"),
+            Exit::TimedOut => write!(f, "timed out"),
         }
     }
 }
@@ -299,8 +448,12 @@ impl std::fmt::Display for Exit {
 impl std::str::FromStr for Exit {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
+        let s = s.trim();
+        if s == "timed out" {
+            return Ok(Exit::TimedOut);
+        }
         let bad = || format!("unrecognized exit record `{s}`");
-        let (kind, n) = s.trim().split_once(' ').ok_or_else(bad)?;
+        let (kind, n) = s.split_once(' ').ok_or_else(bad)?;
         let n = n.parse().map_err(|_| bad())?;
         match kind {
             "exit" => Ok(Exit::Code(n)),
@@ -495,7 +648,12 @@ mod tests {
     }
     #[test]
     fn exit_records_roundtrip() {
-        for e in [Exit::Code(0), Exit::Code(127), Exit::Signal(15)] {
+        for e in [
+            Exit::Code(0),
+            Exit::Code(127),
+            Exit::Signal(15),
+            Exit::TimedOut,
+        ] {
             assert_eq!(e.to_string().parse::<Exit>(), Ok(e));
         }
         assert!("garbage".parse::<Exit>().is_err());
