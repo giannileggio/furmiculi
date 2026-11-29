@@ -229,8 +229,9 @@ enum Command {
     /// Open the running dashboard in your browser, signed in. A dashboard on
     /// this machine asks each browser to sign in once; this is how.
     Open {
-        /// Print the link instead of opening a browser (it carries the
-        /// sign-in secret: don't paste it anywhere public).
+        /// Print the link instead of opening a browser, also for a dashboard
+        /// that serves other machines (it carries the sign-in secret: don't
+        /// paste it anywhere public).
         #[arg(long)]
         print: bool,
     },

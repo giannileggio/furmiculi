@@ -10,12 +10,14 @@ repository = "https://github.com/giannileggio/furmiculi"
 
 [dependencies]
 anyhow = "1.0.104"
+aws-lc-rs = { version = "1.18.1", default-features = false, features = ["aws-lc-sys"] }
 axoupdater = { version = "0.10.0", default-features = false, features = ["blocking", "github_releases"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive"] }
 clap_complete = "4.6"
 croner = "4.0.0"
 libc = "0.2.189"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"

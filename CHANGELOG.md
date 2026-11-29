@@ -6,6 +6,20 @@ lists what changed between them.
 
 ## Unreleased
 
+Signing in to a dashboard that serves other machines
+
+- **Keep this browser signed in** (off by default) on the sign-in page: 30 days
+  without a visit instead of 15 minutes, kept across restarts, and ended by a
+  new token or **Sign out everywhere**.
+- **Setup → Add a device** shows a one-use, 5-minute link and its QR code, so a
+  phone can sign in without the token.
+- `furmi open --print` now prints the sign-in link for these dashboards too,
+  and the sign-in page leads with that command.
+- Password managers can save and fill the token.
+- The sign-in page's commands have copy buttons. The dashboard's own copy
+  buttons now also work over plain HTTP, where they could only say they
+  couldn't.
+
 ## 0.10.0
 
 Dashboard

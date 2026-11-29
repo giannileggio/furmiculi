@@ -4,6 +4,8 @@
 //! Only a page load that asked for HTML gets this; the CLI, a proxy or an
 //! `/api` call still gets the plain-text refusal, which is what it can read.
 
+use super::auth::REMEMBER_TTL;
+
 /// Which refusal the page explains.
 pub(super) enum Why<'a> {
     /// No session cookie on the request: a first visit, or a cleared jar.
@@ -13,6 +15,10 @@ pub(super) enum Why<'a> {
     ExpiredSession,
     /// The form was sent with a token that isn't this dashboard's.
     WrongToken,
+    /// A device link that still works, opened but not yet used.
+    Pair { code: &'a str, may_remember: bool },
+    /// A device link that was already used, or ran out.
+    PairGone,
     /// The `Host` asked for is not on the allowlist, and the ones that are.
     Host {
         asked: &'a str,
@@ -22,9 +28,9 @@ pub(super) enum Why<'a> {
 
 pub(super) struct Ask<'a> {
     pub(super) why: Why<'a>,
-    /// The address the browser already has in its bar (`http://box:7433`),
-    /// rebuilt from `Host`: it is exactly where the token link belongs.
-    pub(super) origin: Option<String>,
+    /// The command that prints a sign-in link on the machine serving this,
+    /// when the token is somewhere that command can read it.
+    pub(super) open_cmd: Option<&'a str>,
     /// Where the form sends the pasted token: this same page, so a deep link
     /// survives the round trip (the token is traded for a cookie there).
     pub(super) action: &'a str,
@@ -53,19 +59,81 @@ fn esc(s: &str) -> String {
     out
 }
 
-fn form(action: &str) -> String {
+/// "Keep me signed in", for a dashboard whose sessions are otherwise short.
+/// Never ticked for you.
+fn remember_box() -> String {
     format!(
-        r#"<form method="post" action="{action}">
-  <label for="token">Paste the dashboard token</label>
-  <div class="row">
-    <input id="token" name="token" type="password" autocomplete="off" spellcheck="false"
-           autofocus placeholder="the contents of the token file">
-    <button type="submit">Open</button>
-  </div>
-</form>"#,
-        action = esc(action)
+        r#"<label class="check"><input type="checkbox" name="remember" value="1">
+    Keep this browser signed in (until {span} without a visit)</label>
+  <p class="hint">Only on a device that is yours: whoever can use this browser can use the dashboard.</p>"#,
+        span = idle_span(REMEMBER_TTL)
     )
 }
+
+/// The username is there for password managers, which save and fill a login
+/// and not a lone password box. It isn't shown, and the server ignores it.
+fn form(action: &str, local: bool) -> String {
+    format!(
+        r#"<form method="post" action="{action}">
+  <input class="offscreen" type="text" name="username" value="furmi dashboard"
+         autocomplete="username" readonly tabindex="-1" aria-hidden="true">
+  <label for="token">Paste the dashboard token</label>
+  <div class="row">
+    <input id="token" name="token" type="password" autocomplete="current-password"
+           spellcheck="false" required autofocus placeholder="the token">
+    <button type="submit">Open</button>
+  </div>
+  {remember}
+</form>"#,
+        action = esc(action),
+        remember = if local { String::new() } else { remember_box() }
+    )
+}
+
+/// What a device link opens: one button. The link is only used up when it is
+/// pressed, so a chat app that fetches a preview of it doesn't spend it.
+fn pair_form(action: &str, code: &str, may_remember: bool) -> String {
+    format!(
+        r#"<form method="post" action="{action}">
+  <input type="hidden" name="pair" value="{code}">
+  <button type="submit">Sign in this device</button>
+  {remember}
+</form>"#,
+        action = esc(action),
+        code = esc(code),
+        remember = if may_remember {
+            remember_box()
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// A command in a box with a button that copies it. The button starts hidden:
+/// only the script shows it, so without one there's no button that does nothing.
+fn command(cmd: &str) -> String {
+    format!(
+        r#"<div class="cmd"><pre><code>{cmd}</code></pre><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div>"#,
+        cmd = esc(cmd)
+    )
+}
+
+/// `navigator.clipboard` only exists over HTTPS or on loopback, and a tailnet
+/// dashboard is usually plain HTTP, so this selects the text and uses the older
+/// copy command. If that fails too, the text is left selected to copy by hand.
+const COPY_SCRIPT: &str = r#"<script nonce="__FURMI_NONCE__">
+for (const button of document.querySelectorAll(".copy")) {
+  button.hidden = false;
+  button.addEventListener("click", () => {
+    const selection = getSelection();
+    selection.selectAllChildren(button.parentElement.querySelector("code"));
+    const copied = document.execCommand("copy");
+    if (copied) selection.removeAllRanges();
+    button.textContent = copied ? "Copied" : "Selected: copy it";
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  });
+}
+</script>"#;
 
 /// The "how do I get it" block: the one command, and the address with the
 /// token in it, for whoever would rather use the bar than the box.
@@ -85,13 +153,14 @@ fn where_from_local(ask: &Ask) -> String {
         r#"<section>
   <h2>The quick way in</h2>
   <p>In a terminal on this machine, run:</p>
-  <pre><code>furmi open</code></pre>
+  {cmd}
   <p class="hint">It opens this dashboard signed in (<code>furmi open --print</code> shows the
   link instead). The dashboard asks because any program on this machine can reach this
   address, and the page can queue work that runs as you. This browser then stays signed in
   for {span} without a visit. To serve without asking, set <code>trust_local = true</code>
   under <code>[web]</code> in config.toml.</p>
 </section>"#,
+        cmd = command("furmi open"),
         span = idle_span(ask.ttl)
     )
 }
@@ -100,7 +169,18 @@ fn where_from(ask: &Ask) -> String {
     if ask.local {
         return where_from_local(ask);
     }
-    let cmd = match ask.token_from {
+    let quick = match ask.open_cmd {
+        Some(cmd) => format!(
+            "<section>\n<h2>The quick way in</h2>\n\
+             <p>On the machine serving this dashboard, run this and open the link it prints. \
+             There is nothing to paste:</p>\n{}\n\
+             <p class=\"hint\">From another computer, put <code>ssh your-box</code> in front. \
+             The link holds the token, so don't share it.</p>\n</section>",
+            command(cmd)
+        ),
+        None => String::new(),
+    };
+    let token = match ask.token_from {
         // `--token` put it on the command line, so there is no file to name.
         Some(from) if from.starts_with('-') => {
             "<p>The token was given to <code>furmi web</code> as a flag. Ask whoever \
@@ -108,31 +188,23 @@ fn where_from(ask: &Ask) -> String {
                 .to_string()
         }
         Some(path) => format!(
-            "<p>On the machine serving this dashboard, it is in a file:</p>\n\
-             <pre><code>cat {path}</code></pre>",
-            path = esc(path)
+            "<p>To paste it instead, it is in a file on that machine:</p>\n{}",
+            command(&format!("cat {path}"))
         ),
         None => "<p>On the machine serving this dashboard, it is in the token file \
                 <code>furmi web --token-file</code> was pointed at (by default \
                 <code>~/.furmiculi/web-token</code>).</p>"
             .to_string(),
     };
-    let link = match &ask.origin {
-        Some(origin) => format!(
-            "<p>Or put it in the address once, which sets the cookie the same way:</p>\n\
-             <pre><code>{origin}/?token=&lt;the token&gt;</code></pre>",
-            origin = esc(origin)
-        ),
-        None => String::new(),
-    };
     format!(
-        r#"<section>
+        r#"{quick}
+<section>
   <h2>Where the token is</h2>
-  {cmd}
-  {link}
-  <p class="hint">The token is traded for a cookie that lasts {span} without a
-  request, so this is a once-in-a-while job, not every visit.</p>
-</section>"#,
+  {token}
+</section>
+<p class="hint">Already signed in on another device? Open <b>Setup</b> there and choose
+<b>Add a device</b>. Otherwise a session lasts {span} without a request, unless you tick
+the box above.</p>"#,
         span = idle_span(ask.ttl)
     )
 }
@@ -187,7 +259,8 @@ pub(super) fn not_found() -> String {
 }
 
 /// The whole page, styled like the dashboard: same palette, same system font,
-/// no script at all (the form is a plain GET).
+/// It works with no script (the form is a plain POST); the one it carries only
+/// runs the copy buttons.
 pub(super) fn page(ask: &Ask) -> String {
     let (title, lead) = match &ask.why {
         Why::NoSession if ask.local => (
@@ -213,16 +286,28 @@ pub(super) fn page(ask: &Ask) -> String {
             "It doesn't match this dashboard's token. Check for a missing character or a \
              stray space, and try again.",
         ),
+        Why::Pair { .. } => (
+            "Add this device",
+            "A browser that is already signed in made this link. It works once.",
+        ),
+        Why::PairGone => (
+            "That link no longer works",
+            "A device link works once and only for a few minutes. Make a new one in Setup, \
+             or paste the token.",
+        ),
         Why::Host { .. } => ("Not a name this dashboard answers to", ""),
     };
-    let (extra, form) = match &ask.why {
-        Why::Host { asked, allowed } => (host_section(asked, allowed), String::new()),
-        _ => (String::new(), form(ask.action)),
-    };
-    let where_from = if form.is_empty() {
-        String::new()
-    } else {
-        where_from(ask)
+    let (extra, form, where_from) = match &ask.why {
+        Why::Host { asked, allowed } => {
+            (host_section(asked, allowed), String::new(), String::new())
+        }
+        // Nothing about the token: this device doesn't need it.
+        Why::Pair { code, may_remember } => (
+            String::new(),
+            pair_form(ask.action, code, *may_remember),
+            String::new(),
+        ),
+        _ => (String::new(), form(ask.action, ask.local), where_from(ask)),
     };
     format!(
         r#"<!doctype html>
@@ -265,7 +350,9 @@ pub(super) fn page(ask: &Ask) -> String {
   form {{ margin: 22px 0; }}
   label {{ display: block; font-weight: 600; margin-bottom: 6px; }}
   .row {{ display: flex; gap: 8px; }}
-  input {{
+  .offscreen {{ position: absolute; left: -9999px; width: 1px; height: 1px; }}
+  label.check {{ display: flex; gap: 8px; align-items: baseline; font-weight: 400; margin: 12px 0 2px; }}
+  .row input {{
     flex: 1; min-width: 0; padding: 9px 11px; border-radius: 8px;
     border: 1px solid var(--border); background: var(--surface); color: var(--text);
     font: inherit;
@@ -277,6 +364,8 @@ pub(super) fn page(ask: &Ask) -> String {
   }}
   button:hover {{ filter: brightness(1.08); }}
   section {{ margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--border); }}
+  .cmd {{ display: flex; gap: 8px; align-items: stretch; margin-bottom: 12px; }}
+  .cmd pre {{ flex: 1; min-width: 0; margin: 0; }}
   ul.hosts {{ margin: 0 0 12px; padding-left: 20px; }}
   ul.hosts li {{ margin-bottom: 4px; }}
   .hint {{ color: var(--muted); font-size: 13px; }}
@@ -290,6 +379,7 @@ pub(super) fn page(ask: &Ask) -> String {
 {form}
 {where_from}
 </main>
+{script}
 </body>
 </html>
 "#,
@@ -298,6 +388,7 @@ pub(super) fn page(ask: &Ask) -> String {
         extra = extra,
         form = form,
         where_from = where_from,
+        script = COPY_SCRIPT,
     )
 }
 
@@ -308,7 +399,7 @@ mod tests {
     fn ask<'a>(why: Why<'a>, action: &'a str, token_from: Option<&'a str>) -> Ask<'a> {
         Ask {
             why,
-            origin: Some("http://toolnet.example:7433".into()),
+            open_cmd: Some("furmi open --print"),
             action,
             token_from,
             local: false,
@@ -324,10 +415,10 @@ mod tests {
             "{page}"
         );
         assert!(page.contains("cat ~/.furmiculi/web-token"), "{page}");
-        assert!(
-            page.contains("http://toolnet.example:7433/?token=&lt;the token&gt;"),
-            "{page}"
-        );
+        assert!(page.contains(">furmi open --print<"), "{page}");
+        assert!(page.contains("name=\"remember\""), "{page}");
+        assert!(!page.contains("name=\"remember\" checked"), "{page}");
+        assert!(page.contains("autocomplete=\"current-password\""), "{page}");
         assert!(page.contains("Token needed"), "{page}");
         // 15 minutes, said once, from the same constant the cookie uses.
         assert!(page.contains("15 minutes"), "{page}");
@@ -335,7 +426,11 @@ mod tests {
 
     #[test]
     fn an_expired_session_says_so_and_a_flag_token_naming_no_file_still_helps() {
-        let page = page(&ask(Why::ExpiredSession, "/tasks/w1", Some("--token")));
+        let page = page(&Ask {
+            open_cmd: None,
+            ..ask(Why::ExpiredSession, "/tasks/w1", Some("--token"))
+        });
+        assert!(!page.contains("The quick way in"), "{page}");
         assert!(page.contains("Session expired"), "{page}");
         assert!(page.contains("action=\"/tasks/w1\""), "{page}");
         // No file to print, no `cat` of a made-up path.
@@ -354,7 +449,7 @@ mod tests {
                 asked: "evil.example",
                 allowed: &allowed,
             },
-            origin: None,
+            open_cmd: None,
             action: "/",
             token_from: None,
             local: false,
@@ -368,6 +463,22 @@ mod tests {
     }
 
     #[test]
+    fn a_device_link_is_one_button_and_offers_to_remember_only_when_allowed() {
+        let render = |may_remember| {
+            let why = Why::Pair {
+                code: "c0de",
+                may_remember,
+            };
+            page(&ask(why, "/", Some("~/.furmiculi/web-token")))
+        };
+        let short = render(false);
+        assert!(short.contains("name=\"pair\" value=\"c0de\""), "{short}");
+        assert!(!short.contains("name=\"remember\""), "{short}");
+        assert!(!short.contains("web-token"), "{short}");
+        assert!(render(true).contains("name=\"remember\""));
+    }
+
+    #[test]
     fn nothing_off_the_wire_reaches_the_page_unescaped() {
         let allowed = vec!["<script>alert(1)</script>".to_string()];
         let page = page(&Ask {
@@ -375,7 +486,7 @@ mod tests {
                 asked: "\"><img src=x onerror=alert(1)>",
                 allowed: &allowed,
             },
-            origin: Some("http://\"><script>".into()),
+            open_cmd: None,
             action: "/\"><script>",
             token_from: Some("~/\"><script>"),
             local: false,
@@ -387,10 +498,15 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_html_and_carries_no_script_of_its_own() {
-        let page = page(&ask(Why::NoSession, "/", None));
+    fn the_page_is_html_and_its_one_script_carries_the_nonce() {
+        let page = page(&ask(Why::NoSession, "/", Some("~/.furmiculi/web-token")));
         assert!(page.starts_with("<!doctype html>"), "{page}");
-        assert!(!page.contains("<script"), "{page}");
+        assert_eq!(page.matches("<script").count(), 1, "{page}");
+        assert!(
+            page.contains("<script nonce=\"__FURMI_NONCE__\">"),
+            "{page}"
+        );
+        assert!(page.contains("class=\"copy\""), "{page}");
         // Everything interpolated is closed, so the CSP can stay strict.
         assert!(page.ends_with("</html>\n"), "{page}");
     }
