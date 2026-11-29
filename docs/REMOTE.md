@@ -35,13 +35,18 @@ After that, a plain `furmi web` — no flags, no questions — does the same thi
 every time, and `furmi start`/`furmi service` follow the same table.
 `furmi doctor` prints the URL to open.
 
-Open the URL it prints once, with the token in the query string (or open the
-address without it and paste the token into the form the page shows, which
-posts it, so it never sits in an address):
+To sign a browser in, run `furmi open --print` on that machine and open the
+link it prints:
 
-```
+```sh
+$ ssh box furmi open --print
 http://box.tailnet.ts.net:7433/?token=<the token in ~/.furmiculi/web-token>
 ```
+
+The link holds the token, so it is printed only when you ask with `--print`.
+(Or open the address without it and paste the token into the form the page
+shows, which posts it, so it never sits in an address. Your password manager
+can save it there.)
 
 The server trades the token for a session: it answers with a redirect to the
 same page without `?token=` (so the secret never stays in the address bar, the
@@ -52,16 +57,32 @@ served its session's own token to send with every request, not the master one.
 Setup has **Sign out** and **Sign out everywhere** (`POST /api/session/end`).
 A session lasts 15 minutes past its last request; every request, and a
 keepalive the open page sends every 5 minutes, pushes it out again. Close the
-tab and it is gone a quarter of an hour later; open the URL with the token
-again for a new one. Sessions live in the server's memory, so restarting
-`furmi web` ends them all, and that is also how a rotated token file takes
-effect: the old token and every session made with it stop working.
+tab and it is gone a quarter of an hour later. These sessions live in the
+server's memory, so restarting `furmi web` ends them.
+
+**Keep this browser signed in**, a box on the sign-in page that is never ticked
+for you, makes a session that lasts 30 days past its last request and survives
+a restart. These are kept in `~/.furmiculi/.web-sessions-remote` (0600), next
+to a hash of the token, not the token. Rotating the token file and restarting
+still ends every session, remembered ones included, and so does **Sign out
+everywhere**. Tick it only on your own devices, and think twice over plain
+HTTP (see `Secure` below): a copied cookie is then good for a month.
+
+### Adding a device
+
+**Setup → Add a device**, in a signed-in browser, shows a link and its QR code.
+Open it on the other device and press **Sign in this device**: the token never
+has to be copied there. The link works once, for 5 minutes, and is only used up
+by that button, so a chat app previewing it doesn't spend it. Signing out the
+browser that made it, or signing out everywhere, cancels it. The new device can
+tick **Keep this browser signed in** only if the browser that made the link had
+(so a 15-minute session can't make a 30-day one).
 
 A browser that arrives without a live session — a first visit, a cookie that
 idled out, or a dashboard restarted since — gets a page, not the one-line
-refusal the API gets: a box to paste the token into, `cat
-~/.furmiculi/web-token` for whoever has a shell on the box, and the address
-with `?token=` in it, so nothing has to be typed into the address bar by hand.
+refusal the API gets: a box to paste the token into and, for whoever has a
+shell on the box, `furmi open --print` and `cat ~/.furmiculi/web-token`, each
+with a copy button.
 The page never contains the token itself, so being refused tells an attacker
 nothing they didn't already have, and it clears a cookie that names no live
 session so the next reload starts clean. A `Host` that isn't on the allowlist
