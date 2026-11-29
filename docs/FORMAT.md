@@ -432,8 +432,8 @@ Where `furmi web` and `furmi start` serve from, and how they guard it. Nothing
 here means loopback only, which is the default and needs no secret. A
 non-loopback `listen` refuses to start with an empty `allowed_hosts` or no
 `token_file`, and every request then needs `Authorization: Bearer` with that
-file's contents (the first page load may pass it as `?token=` instead, and
-gets a cookie for later ones). The first interactive `furmi web` asks the
+file's contents (the first page load may pass it as `?token=` instead, which is
+the link `furmi open --print` prints, and gets a cookie for later ones). The first interactive `furmi web` asks the
 questions and writes this table — including `configured = true` on its own
 when the answer is "this machine only", so it never asks twice; `furmi web
 --setup` asks again. Flags override the table per setting. A table without

@@ -40,6 +40,17 @@ pub(super) const SESSION_TTL: Duration = Duration::from_secs(15 * 60);
 /// gate off.
 pub(super) const LOCAL_SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+/// A remote browser that ticked "Keep me signed in" gets this instead of
+/// [`SESSION_TTL`], and is kept across restarts. Never the default: over
+/// plain HTTP a copied cookie is worth as long as its session.
+pub(super) const REMEMBER_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// How long a link that adds a device works. It works once.
+pub(super) const INVITE_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// Unused device links kept at once; the soonest to expire makes room.
+const MAX_INVITES: usize = 8;
+
 /// How stale the saved copy of a kept session's expiry may get before a
 /// request writes it again.
 const SAVE_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -49,19 +60,42 @@ const MAX_SESSIONS: usize = 64;
 
 struct Session {
     expires: Instant,
+    /// How long it lasts without a request.
+    ttl: Duration,
     /// What the page sends as `X-Furmi-Token` (and as its bearer): the page
     /// is served this instead of the master token, so it dies with the session.
     page_token: String,
 }
 
-/// The sessions a remote bind has handed out. In memory only: restarting the
-/// server (which is also how a changed token file is picked up) drops them all.
+/// A link that signs another device in, until it is used or runs out.
+struct Invite {
+    expires: Instant,
+    /// The session that made it, so signing that one out takes it back.
+    from: Option<String>,
+    /// Whether the new device may ask to be remembered: only if whoever made
+    /// the link was, so a short session can't be turned into a long one.
+    may_remember: bool,
+}
+
+/// The sessions the dashboard has handed out. In memory, except the long ones
+/// where there is a [`Store`] for them: restarting the server (which is also
+/// how a changed token file is picked up) drops the rest.
 pub(super) struct Sessions {
     ttl: Duration,
+    /// How long a long session lasts: the ones the store keeps.
+    kept_ttl: Duration,
     map: Mutex<HashMap<String, Session>>,
-    /// Where the sessions are kept across restarts (a loopback dashboard's),
-    /// and when they were last written there.
-    store: Option<(std::path::PathBuf, Mutex<Instant>)>,
+    invites: Mutex<HashMap<String, Invite>>,
+    store: Option<Store>,
+}
+
+/// Where the long sessions are kept across restarts.
+struct Store {
+    path: std::path::PathBuf,
+    /// The file's first line, naming (by hash) the token these sessions were
+    /// made with: another token's sessions are not read back.
+    stamp: Option<String>,
+    saved: Mutex<Instant>,
 }
 
 fn unix_now() -> u64 {
@@ -70,22 +104,59 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+fn token_stamp(token: &str) -> String {
+    let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, token.as_bytes());
+    let hex: String = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    format!("token {hex}")
+}
+
 impl Sessions {
     pub(super) fn new(ttl: Duration) -> Self {
         Sessions {
             ttl,
+            kept_ttl: ttl,
             map: Mutex::new(HashMap::new()),
+            invites: Mutex::new(HashMap::new()),
             store: None,
         }
     }
 
-    /// Sessions that outlive the server: read from `path` now, and written
-    /// back there (0600) as they are opened and used. One line each: the id,
-    /// the page token and when it expires, in Unix seconds.
+    /// Sessions that all outlive the server (a loopback dashboard's): read
+    /// from `path` now, and written back there (0600) as they are opened and
+    /// used. One line each: the id, the page token and when it expires, in
+    /// Unix seconds.
     pub(super) fn kept_in(ttl: Duration, path: std::path::PathBuf, now: Instant) -> Self {
+        Self::load(ttl, ttl, path, None, now)
+    }
+
+    /// A remote bind's: short and in memory, except the ones asked to be
+    /// remembered, which are kept in `path` for as long as `token` is the
+    /// dashboard's token.
+    pub(super) fn remote(path: std::path::PathBuf, token: &str, now: Instant) -> Self {
+        let stamp = Some(token_stamp(token));
+        Self::load(SESSION_TTL, REMEMBER_TTL, path, stamp, now)
+    }
+
+    fn load(
+        ttl: Duration,
+        kept_ttl: Duration,
+        path: std::path::PathBuf,
+        stamp: Option<String>,
+        now: Instant,
+    ) -> Self {
         let mut map = HashMap::new();
         let wall = unix_now();
-        for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        if let Some(stamp) = &stamp
+            && !text.is_empty()
+            && text.lines().next() != Some(stamp.as_str())
+        {
+            // Removed, not just skipped, so going back to the old token
+            // later doesn't bring its sessions back.
+            let _ = std::fs::remove_file(&path);
+            text.clear();
+        }
+        for line in text.lines() {
             let mut parts = line.split_whitespace();
             if let (Some(id), Some(page_token), Some(expires)) =
                 (parts.next(), parts.next(), parts.next())
@@ -95,7 +166,9 @@ impl Sessions {
                 map.insert(
                     id.to_string(),
                     Session {
-                        expires: now + Duration::from_secs((expires - wall).min(ttl.as_secs())),
+                        expires: now
+                            + Duration::from_secs((expires - wall).min(kept_ttl.as_secs())),
+                        ttl: kept_ttl,
                         page_token: page_token.to_string(),
                     },
                 );
@@ -103,8 +176,14 @@ impl Sessions {
         }
         Sessions {
             ttl,
+            kept_ttl,
             map: Mutex::new(map),
-            store: Some((path, Mutex::new(now))),
+            invites: Mutex::new(HashMap::new()),
+            store: Some(Store {
+                path,
+                stamp,
+                saved: Mutex::new(now),
+            }),
         }
     }
 
@@ -112,17 +191,19 @@ impl Sessions {
     /// saved still works until the server stops.
     fn save(&self, map: &HashMap<String, Session>, now: Instant) {
         use std::os::unix::fs::OpenOptionsExt;
-        let Some((path, saved)) = &self.store else {
+        let Some(Store { path, stamp, saved }) = &self.store else {
             return;
         };
         let wall = unix_now();
-        let text: String = map
+        let header = stamp.iter().map(|s| format!("{s}\n"));
+        let lines = map
             .iter()
+            .filter(|(_, s)| s.ttl == self.kept_ttl)
             .map(|(id, s)| {
                 let left = s.expires.saturating_duration_since(now).as_secs();
                 format!("{id} {} {}\n", s.page_token, wall + left)
-            })
-            .collect();
+            });
+        let text: String = header.chain(lines).collect();
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
         let _ = std::fs::remove_file(&tmp);
         let written = std::fs::OpenOptions::new()
@@ -143,6 +224,7 @@ impl Sessions {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         map.clear();
         self.save(&map, now);
+        self.invites().clear();
     }
 
     /// Ends one session.
@@ -150,15 +232,83 @@ impl Sessions {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         map.remove(id);
         self.save(&map, now);
+        self.invites().retain(|_, i| i.from.as_deref() != Some(id));
     }
 
     /// The `Set-Cookie` value for one of these sessions.
     pub(super) fn cookie(&self, id: &str, secure: bool) -> String {
-        cookie_for(id, self.ttl, secure)
+        let map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        cookie_for(id, map.get(id).map_or(self.ttl, |s| s.ttl), secure)
+    }
+
+    /// Was this session asked to be remembered (or is every one)?
+    pub(super) fn is_kept(&self, id: &str) -> bool {
+        let map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(id).is_some_and(|s| s.ttl == self.kept_ttl)
+    }
+
+    fn invites(&self) -> std::sync::MutexGuard<'_, HashMap<String, Invite>> {
+        self.invites.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A code that signs one more device in, once, within [`INVITE_TTL`].
+    pub(super) fn invite(
+        &self,
+        from: Option<&str>,
+        may_remember: bool,
+        now: Instant,
+    ) -> Result<String> {
+        let code = random_token()?;
+        let mut invites = self.invites();
+        invites.retain(|_, i| i.expires > now);
+        while invites.len() >= MAX_INVITES {
+            let Some(oldest) = invites
+                .iter()
+                .min_by_key(|(_, i)| i.expires)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            invites.remove(&oldest);
+        }
+        invites.insert(
+            code.clone(),
+            Invite {
+                expires: now + INVITE_TTL,
+                from: from.map(str::to_string),
+                may_remember,
+            },
+        );
+        Ok(code)
+    }
+
+    /// Whether `code` still works, without using it up: `Some(may_remember)`.
+    pub(super) fn invited(&self, code: &str, now: Instant) -> Option<bool> {
+        self.invites()
+            .get(code)
+            .filter(|i| i.expires > now)
+            .map(|i| i.may_remember)
+    }
+
+    /// Uses `code` up, answering like [`Sessions::invited`].
+    pub(super) fn redeem(&self, code: &str, now: Instant) -> Option<bool> {
+        self.invites()
+            .remove(code)
+            .filter(|i| i.expires > now)
+            .map(|i| i.may_remember)
     }
 
     /// A fresh session: its id (for the cookie) and its page token.
     pub(super) fn open(&self, now: Instant) -> Result<(String, String)> {
+        self.open_for(self.ttl, now)
+    }
+
+    /// A session that is remembered: it lasts longer and survives a restart.
+    pub(super) fn open_kept(&self, now: Instant) -> Result<(String, String)> {
+        self.open_for(self.kept_ttl, now)
+    }
+
+    fn open_for(&self, ttl: Duration, now: Instant) -> Result<(String, String)> {
         let (id, page_token) = (random_token()?, random_token()?);
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, s| s.expires > now);
@@ -175,7 +325,8 @@ impl Sessions {
         map.insert(
             id.clone(),
             Session {
-                expires: now + self.ttl,
+                expires: now + ttl,
+                ttl,
                 page_token: page_token.clone(),
             },
         );
@@ -191,9 +342,9 @@ impl Sessions {
             map.remove(id);
             return None;
         }
-        session.expires = now + self.ttl;
+        session.expires = now + session.ttl;
         let page_token = session.page_token.clone();
-        if let Some((_, saved)) = &self.store {
+        if let Some(Store { saved, .. }) = &self.store {
             let stale = now
                 .saturating_duration_since(*saved.lock().unwrap_or_else(|e| e.into_inner()))
                 >= SAVE_EVERY;
@@ -434,7 +585,7 @@ pub(super) fn stripped_location(url: &str) -> String {
     let mut out = format!("/{}", segments(path).join("/"));
     let rest: Vec<&str> = query
         .split('&')
-        .filter(|p| !p.is_empty() && p.split('=').next() != Some("token"))
+        .filter(|p| !p.is_empty() && !matches!(p.split('=').next(), Some("token" | "pair")))
         .collect();
     if !rest.is_empty() {
         out.push('?');
@@ -725,6 +876,59 @@ mod tests {
             authenticate(&new.0, &new.1, &Method::Get, "/?token=old", None, None, now),
             Access::Denied
         );
+    }
+
+    #[test]
+    fn a_remembered_session_outlives_a_restart_until_the_token_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".web-sessions-remote");
+        let now = Instant::now();
+        let first = Sessions::remote(path.clone(), "master", now);
+        let (short, _) = first.open(now).unwrap();
+        let (kept, page_token) = first.open_kept(now).unwrap();
+        assert!(first.cookie(&short, false).ends_with("Max-Age=900"));
+        assert!(first.cookie(&kept, false).ends_with("Max-Age=2592000"));
+        assert!(first.is_kept(&kept) && !first.is_kept(&short));
+        // The token itself is never written next to them.
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("master"));
+        // Idle past the short TTL: only the remembered one is left.
+        let later = now + SESSION_TTL;
+        assert_eq!(first.touch(&short, later), None);
+        assert_eq!(first.touch(&kept, later), Some(page_token.clone()));
+
+        let restarted = Sessions::remote(path.clone(), "master", now);
+        assert_eq!(restarted.touch(&short, now), None);
+        assert_eq!(restarted.touch(&kept, now), Some(page_token));
+        assert!(restarted.is_kept(&kept));
+
+        let rotated = Sessions::remote(path.clone(), "another", now);
+        assert_eq!(rotated.touch(&kept, now), None);
+        // Going back to the old token doesn't bring them back.
+        let back = Sessions::remote(path, "master", now);
+        assert_eq!(back.touch(&kept, now), None);
+    }
+
+    #[test]
+    fn a_device_link_works_once_and_only_for_a_while() {
+        let sessions = Sessions::new(SESSION_TTL);
+        let now = Instant::now();
+        let code = sessions.invite(None, false, now).unwrap();
+        // Looking at it (what opening the link does) doesn't use it up.
+        assert_eq!(sessions.invited(&code, now), Some(false));
+        assert_eq!(sessions.redeem(&code, now), Some(false));
+        assert_eq!(sessions.redeem(&code, now), None);
+
+        let late = sessions.invite(None, true, now).unwrap();
+        assert_eq!(sessions.redeem(&late, now + INVITE_TTL), None);
+
+        // Signing out whoever made it takes it back; so does "everywhere".
+        let (id, _) = sessions.open(now).unwrap();
+        let theirs = sessions.invite(Some(&id), false, now).unwrap();
+        sessions.close(&id, now);
+        assert_eq!(sessions.invited(&theirs, now), None);
+        let any = sessions.invite(None, false, now).unwrap();
+        sessions.clear(now);
+        assert_eq!(sessions.invited(&any, now), None);
     }
 
     #[test]
