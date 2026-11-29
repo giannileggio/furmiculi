@@ -1940,10 +1940,38 @@ fn start_runs_the_runner_and_the_dashboard_together() {
     assert!(http_get(port, "/api/state").contains("\"alive\":true"));
 
     // Ctrl-C reaches both in a terminal; here, stop each by hand.
-    let runner_pid = status_pid(home.path(), "runner").unwrap();
+    let runner_pid = wait_for_new_pid(home.path(), "runner", "");
     child.kill().unwrap();
     child.wait().unwrap();
-    Command::new("kill").arg(runner_pid).status().unwrap();
+    // Checked: nothing else would stop a runner this misses.
+    let killed = Command::new("kill").arg(runner_pid).status().unwrap();
+    assert!(killed.success(), "{killed}");
+    assert!(wait_for_runner(home.path(), false).contains("NOT running"));
+}
+
+/// The heartbeat (`runner.json`) is first written after a runner's first pass,
+/// so until then it is missing, or still the previous runner's. The pid has to
+/// come from the lock the live one holds.
+#[test]
+fn status_gives_the_pid_of_the_runner_holding_the_lock() {
+    let home = tempfile::tempdir().unwrap();
+    init(home.path());
+    // A runner that has claimed the home and not finished a pass yet.
+    let mut lock = std::fs::File::create(home.path().join(".runner.lock")).unwrap();
+    lock.try_lock().unwrap();
+    std::io::Write::write_all(&mut lock, b"4242").unwrap();
+
+    assert_eq!(status_pid(home.path(), "runner").as_deref(), Some("4242"));
+
+    std::fs::write(
+        home.path().join("runner.json"),
+        r#"{"pid":1111,"started_at":"2026-01-01T00:00:00+00:00","last_tick_at":null}"#,
+    )
+    .unwrap();
+    assert_eq!(status_pid(home.path(), "runner").as_deref(), Some("4242"));
+    let json = stdout(&ok(run(furmi(home.path()).args(["status", "--json"]))));
+    assert!(json.contains("\"pid\": 4242"), "{json}");
+    assert!(!json.contains("1111"), "{json}");
 }
 
 /// Waits until `furmi status` reports the runner as `up` (or not), up to five

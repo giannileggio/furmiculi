@@ -20,6 +20,13 @@ Signing in to a dashboard that serves other machines
   buttons now also work over plain HTTP, where they could only say they
   couldn't.
 
+Command line
+
+- `furmi status` (and `status --json`) gives the pid of the runner that is
+  running. Until a new runner finished its first pass it printed an empty pid,
+  or the previous runner's, along with that one's last pass and error.
+  `--json` no longer gives a pid when no runner is running.
+
 ## 0.10.0
 
 Dashboard
