@@ -24,7 +24,11 @@ const STALE_AFTER_POLLS: u32 = 4;
 pub fn status_json(home: &Home) -> Result<()> {
     home.ensure_initialized()?;
     let config = Config::load(&home.config_path())?;
-    let state = RunnerState::load(home);
+    let alive = home.runner_alive();
+    let pid = home.runner_pid();
+    // As in `status`: a live runner's heartbeat is only its own. With none
+    // running, the last one's pass and error are still worth reporting.
+    let state = RunnerState::load(home).filter(|s| !alive || Some(s.pid) == pid);
     let count = |dir: std::path::PathBuf, status: crate::task::Status| {
         md_files(&dir)
             .unwrap_or_default()
@@ -38,8 +42,8 @@ pub fn status_json(home: &Home) -> Result<()> {
     let value = serde_json::json!({
         "version": CURRENT,
         "runner": {
-            "running": home.runner_alive(),
-            "pid": state.as_ref().map(|s| s.pid),
+            "running": alive,
+            "pid": pid,
             "paused": home.is_paused(),
             "last_pass": state.as_ref().and_then(|s| s.last_tick_at).map(|at| at.to_rfc3339()),
             "last_error": state.and_then(|s| s.last_error),
@@ -70,12 +74,12 @@ pub fn status(home: &Home) -> Result<()> {
     home.ensure_initialized()?;
     let config = Config::load(&home.config_path())?;
 
-    let state = RunnerState::load(home);
     if home.runner_alive() {
-        let pid = state
-            .as_ref()
-            .map(|s| s.pid.to_string())
-            .unwrap_or_default();
+        // The lock names the live runner. The heartbeat is only written once
+        // a pass ends, so until then it may be an earlier runner's.
+        let pid = home.runner_pid();
+        let state = RunnerState::load(home).filter(|s| Some(s.pid) == pid);
+        let pid = pid.map(|p| p.to_string()).unwrap_or_default();
         println!(
             "runner     running (pid {pid}){}",
             version_note(home.runner_version().as_deref())
