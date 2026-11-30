@@ -998,6 +998,14 @@ pub fn on_path(program: &str) -> bool {
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
+/// Whether `argv` has somewhere to put the task's prompt: `{prompt}` inline,
+/// or `{prompt_file}`, the file it is written to for a launcher that would
+/// rather read it.
+fn takes_the_prompt(argv: &[String]) -> bool {
+    argv.iter()
+        .any(|a| a.contains("{prompt}") || a.contains("{prompt_file}"))
+}
+
 impl Config {
     /// Loads `path`, or the defaults if it doesn't exist.
     pub fn load(path: &Path) -> Result<Self> {
@@ -1032,6 +1040,15 @@ impl Config {
         for (name, agent) in &self.agents {
             if agent.headless.is_empty() || agent.interactive.is_empty() {
                 bail!("agents.{name}: `headless` and `interactive` must not be empty");
+            }
+            // A headless run has no UI to type into: with no way to receive the
+            // prompt it does nothing, and is archived `done`. An interactive
+            // session opens its own UI, so it may take none.
+            if !takes_the_prompt(&agent.headless) {
+                bail!(
+                    "agents.{name}.headless: no `{{prompt}}` in the argv (nor `{{prompt_file}}`), \
+                     so the task's prompt would never reach the agent"
+                );
             }
         }
         if let Some(agent) = &self.defaults.agent
@@ -1144,7 +1161,7 @@ mod tests {
 
     #[test]
     fn adds_the_agent_when_there_is_no_line_or_no_table() {
-        let no_line = "[runner]\nmax_parallel = 2\n\n[defaults]\nmode = \"headless\"\n\n[agents.x]\nheadless = [\"x\"]\ninteractive = [\"x\"]\n";
+        let no_line = "[runner]\nmax_parallel = 2\n\n[defaults]\nmode = \"headless\"\n\n[agents.x]\nheadless = [\"x\", \"{prompt}\"]\ninteractive = [\"x\", \"{prompt}\"]\n";
         let updated = with_default_agent(no_line, "claude");
         let config = Config::parse(&updated).unwrap();
         assert_eq!(config.defaults.agent.as_deref(), Some("claude"));
@@ -1164,7 +1181,7 @@ mod tests {
             );
         }
         // A key named `agent` in another table isn't touched.
-        let other = "[agents.x]\nheadless = [\"x\"]\ninteractive = [\"x\"]\nmodel = \"m\"\n";
+        let other = "[agents.x]\nheadless = [\"x\", \"{prompt}\"]\ninteractive = [\"x\", \"{prompt}\"]\nmodel = \"m\"\n";
         let updated = with_default_agent(other, "x");
         assert!(updated.contains("model = \"m\""));
         assert_eq!(
@@ -1195,7 +1212,7 @@ mod tests {
         // A custom agent defined in the file can be chosen too.
         std::fs::write(
             &path,
-            format!("{before}\n[agents.mine]\nheadless = [\"mine\", \"{{prompt}}\"]\ninteractive = [\"mine\"]\n"),
+            format!("{before}\n[agents.mine]\nheadless = [\"mine\", \"{{prompt}}\"]\ninteractive = [\"mine\", \"{{prompt}}\"]\n"),
         )
         .unwrap();
         set_default_agent(&path, "mine").unwrap();
@@ -1334,9 +1351,33 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_preset_the_prompt_cannot_reach() {
+        // With no placeholder the task runs with nothing to do, exits 0 and
+        // archives `done` having changed nothing.
+        let both = |headless: &str, interactive: &str| {
+            format!("[agents.silent]\nheadless = {headless}\ninteractive = {interactive}\n")
+        };
+        let err = |text: &str| format!("{:#}", Config::parse(text).unwrap_err());
+        let ok = "[\"claude\", \"{prompt}\"]";
+
+        let e = err(&both("[\"sh\", \"-c\", \"exit 0\"]", ok));
+        assert!(e.contains("agents.silent.headless"), "{e}");
+        // Either placeholder is enough: `{prompt_file}` is how a launcher that
+        // would rather read the prompt gets it. An interactive session opens
+        // its own UI, so it may take neither.
+        for text in [
+            both(ok, ok),
+            both("[\"sh\", \"-c\", \"claude -p < {prompt_file}\"]", ok),
+            both(ok, "[\"nvim\"]"),
+        ] {
+            assert!(Config::parse(&text).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
     fn custom_agents_are_added_to_builtins() {
         let c = Config::parse(
-            "[agents.aider]\nheadless = [\"aider\", \"--message\", \"{prompt}\"]\ninteractive = [\"aider\"]\n",
+            "[agents.aider]\nheadless = [\"aider\", \"--message\", \"{prompt}\"]\ninteractive = [\"aider\", \"{prompt}\"]\n",
         )
         .unwrap();
         assert!(c.agents.contains_key("claude"));
@@ -1373,7 +1414,7 @@ mod tests {
         let own = Config::parse(
             "[unattended]\nclaude = \"all\"\n[agents.claude]\n\
              headless = [\"claude\", \"-p\", \"{prompt}\", \"--permission-mode\", \"plan\"]\n\
-             interactive = [\"claude\"]\n",
+             interactive = [\"claude\", \"{prompt}\"]\n",
         )
         .unwrap();
         assert_eq!(own.unattended("claude"), Unattended::Custom);
@@ -1381,7 +1422,7 @@ mod tests {
 
         // An agent that only shares a preset's name isn't given its flags.
         let other = Config::parse(
-            "[agents.claude]\nheadless = [\"sh\", \"-c\", \"{prompt}\"]\ninteractive = [\"sh\"]\n",
+            "[agents.claude]\nheadless = [\"sh\", \"-c\", \"{prompt}\"]\ninteractive = [\"sh\", \"{prompt}\"]\n",
         )
         .unwrap();
         assert_eq!(other.unattended("claude"), Unattended::NotNeeded);

@@ -860,7 +860,7 @@ mod tests {
         let repo = repo();
         let agent = home.root().join("fake-agent");
         let config = Config::parse(&format!(
-            "[agents.fake]\nheadless = [\"{0}\"]\ninteractive = [\"{0}\"]\n",
+            "[agents.fake]\nheadless = [\"{0}\", \"{{prompt}}\"]\ninteractive = [\"{0}\", \"{{prompt}}\"]\n",
             agent.display()
         ))
         .unwrap();

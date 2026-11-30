@@ -1282,15 +1282,15 @@ mod tests {
 agent = "asks"
 
 [agents.asks]
-headless = ["x"]
-interactive = ["x"]
+headless = ["x", "{prompt}"]
+interactive = ["x", "{prompt}"]
 model_args = ["--model", "{model}"]
 model = "its/default"
 models_cmd = ["printf", "p/one\np/two\n"]
 
 [agents.mute]
-headless = ["x"]
-interactive = ["x"]
+headless = ["x", "{prompt}"]
+interactive = ["x", "{prompt}"]
 "#,
         )
         .unwrap();

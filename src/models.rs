@@ -301,15 +301,15 @@ ollama       hf.co/unsloth/Qwen3   131K     16K      yes       no
         let config = crate::config::Config::parse(
             r#"
 [agents.asks]
-headless = ["printf"]
-interactive = ["printf"]
+headless = ["printf", "{prompt}"]
+interactive = ["printf", "{prompt}"]
 model_args = ["--model", "{model}"]
 model = "its/default"
 models_cmd = ["printf", "p/one\np/two\n"]
 
 [agents.mute]
-headless = ["printf"]
-interactive = ["printf"]
+headless = ["printf", "{prompt}"]
+interactive = ["printf", "{prompt}"]
 "#,
         )
         .unwrap();

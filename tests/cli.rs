@@ -10,6 +10,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+mod support;
+
+use support::ChildGuard;
+
 /// A fresh `furmi` invocation against `home`. `$HOME` is also pointed at it, so
 /// the global-skill links `furmi init` may touch land inside the temp dir
 /// instead of the real user home.
@@ -2151,13 +2155,15 @@ fn stop_stops_a_runner_and_is_calm_when_there_is_none() {
     let out = stdout(&ok(run(furmi(home.path()).arg("stop"))));
     assert!(out.contains("isn't running"), "{out}");
 
-    // A runner as `furmi run` would leave it, in the background.
-    let mut runner = furmi(home.path())
-        .arg("run")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    // A runner as `furmi run` would leave it, in the background. The guard
+    // kills it if an assertion below panics before `furmi stop` does.
+    let mut runner = ChildGuard::spawn(
+        furmi(home.path())
+            .arg("run")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     assert!(wait_for_runner(home.path(), true).contains("running (pid"));
 
     let out = stdout(&ok(run(furmi(home.path()).arg("stop"))));
@@ -2484,25 +2490,25 @@ fn furmi_models_prints_each_agents_list_and_explains_an_empty_one() {
 agent = "asks"
 
 [agents.asks]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 model_args = ["--model", "{{model}}"]
 model = "asks/default"
 models_cmd = ["cat", "{path}"]
 
 [agents.mute]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 
 [agents.pi]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 
 [agents.opencode]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 "#,
             path = models.display()
@@ -2548,8 +2554,8 @@ fn furmi_models_refresh_asks_again_and_rewrites_the_cache() {
         home.path().join("config.toml"),
         format!(
             r#"[agents.asks]
-headless = ["cat"]
-interactive = ["cat"]
+headless = ["cat", "{{prompt}}"]
+interactive = ["cat", "{{prompt}}"]
 models_cmd = ["cat", "{path}"]
 "#,
             path = models.display()

@@ -108,6 +108,18 @@ pub fn run(home: &Home, once: bool) -> Result<()> {
     }
     let mut housekeeper = Housekeeper::new();
     loop {
+        // The home may have been removed while this runner slept (a test's
+        // temporary home, say): nothing left to watch, so stop instead of
+        // polling a queue that no longer exists. `--once` keeps its old
+        // behaviour. Best effort: `runner.log` went with the home, so the
+        // line is also printed to stdout.
+        if !once && !home.root().exists() {
+            log(&format!(
+                "the home {} is gone; stopping",
+                home.root().display()
+            ));
+            return Ok(());
+        }
         let result = tick(home, &config);
         if !once {
             // Paused (`furmi pause`): health is still reported, nothing changes.

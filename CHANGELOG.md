@@ -39,6 +39,13 @@ Runner
   far. The agent stays in the window's process group, so cancelling reaches it
   as before. Interactive sessions are unchanged: they wait for the human.
 
+Agents and tasks
+
+- A preset whose `headless` argv has no `{prompt}` (nor a `{prompt_file}`) is
+  refused: the task used to run the agent with no prompt at all, exit 0 and
+  archive `done` having changed nothing. `furmi doctor` and `furmi validate`
+  both report it, naming the preset and the line. `interactive` may take none.
+
 ## 0.10.0
 
 Dashboard
