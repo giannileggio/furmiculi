@@ -6,6 +6,12 @@ lists what changed between them.
 
 ## Unreleased
 
+Install
+
+- The install command is now `https://giannileggio.com/furmi/install.sh`,
+  which redirects to `install.sh` in this repository. The old address still
+  works.
+
 Signing in to a dashboard that serves other machines
 
 - **Keep this browser signed in** (off by default) on the sign-in page: 30 days
