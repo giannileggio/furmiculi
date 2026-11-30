@@ -6,6 +6,12 @@ lists what changed between them.
 
 ## Unreleased
 
+## 0.11.0
+
+**Before you upgrade:** a config with a `[agents.*]` preset whose `headless`
+has no `{prompt}` or `{prompt_file}` is now refused (see *Agents and tasks*).
+Add one to that line.
+
 Install
 
 - The install command is now `https://giannileggio.com/furmi/install.sh`,
@@ -26,8 +32,17 @@ Signing in to a dashboard that serves other machines
   buttons now also work over plain HTTP, where they could only say they
   couldn't.
 
+Dashboard
+
+- **Copy prompt** (in the header, or `p` with a task or its log open) copies a
+  Markdown prompt describing what's on screen, to paste into a coding agent:
+  the version, the furmi home, the view and, for a task, its details and the
+  end of a log already loaded. The dashboard's token isn't included.
+
 Command line
 
+- A manual `furmi retry` gives the task a fresh budget: its `interruptions` and
+  `auto_requeues` counts start again from zero.
 - `furmi status` (and `status --json`) gives the pid of the runner that is
   running. Until a new runner finished its first pass it printed an empty pid,
   or the previous runner's, along with that one's last pass and error.
@@ -44,6 +59,14 @@ Runner
   no exit code, the same record the reaper writes, keeping the log written so
   far. The agent stays in the window's process group, so cancelling reaches it
   as before. Interactive sessions are unchanged: they wait for the human.
+- `on_finish: push` and `pr` now also push work the agent committed itself.
+  Such a task used to finish `done` with its branch never pushed.
+- A provider error that starts with an HTTP status is recorded on the task, in
+  the provider's own words, instead of `exited with status 1`. 408, 429 and 5xx
+  count as temporary; other 4xx errors are not retried.
+- `furmi run` stops when the home it watches is removed, instead of polling it
+  forever. `--once` is unchanged.
+- A notification gets 20 seconds to send, not 5.
 
 Agents and tasks
 
@@ -51,6 +74,7 @@ Agents and tasks
   refused: the task used to run the agent with no prompt at all, exit 0 and
   archive `done` having changed nothing. `furmi doctor` and `furmi validate`
   both report it, naming the preset and the line. `interactive` may take none.
+- The `furmi-tasks` skill is up to date with the commands and fields furmi has.
 
 ## 0.10.0
 
