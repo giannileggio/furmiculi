@@ -1068,9 +1068,9 @@ fn web_refuses_a_browser_with_a_page_that_says_how_to_get_in() {
     assert!(first.contains("name=\"token\""), "{first}");
     // The command that prints it, on the box serving the page.
     assert!(first.contains("cat ~/web-token"), "{first}");
-    // The address it was reached at, ready for the token, and the address bar
-    // is where the form posts back to.
-    assert!(first.contains("http://toolnet.example/?token="), "{first}");
+    // And the one that prints a link, naming this home as it isn't the default.
+    assert!(first.contains("--home ~/ open --print"), "{first}");
+    // The form posts back to the page that was asked for.
     assert!(first.contains("action=\"/\""), "{first}");
     // Never the secret itself.
     assert!(!first.contains(TEST_TOKEN), "{first}");
@@ -1113,6 +1113,127 @@ fn web_refuses_a_browser_with_a_page_that_says_how_to_get_in() {
     assert!(plain.contains("unauthorized"), "{plain}");
     // (The page's artwork is served without a session too, so the refusal can
     // be decorated; `web::auth`'s own tests hold that line.)
+
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+/// The three ways in that save pasting the token again: `open --print`, a
+/// browser that asks to stay signed in, and a link that adds a device.
+#[test]
+fn web_remote_remembers_a_browser_and_adds_devices_by_link() {
+    let home = tempfile::tempdir().unwrap();
+    init(home.path());
+    let token_file = write_token_file(home.path());
+    let port = 18449u16;
+    let host = format!("toolnet.example:{port}");
+    let serve = || {
+        furmi(home.path())
+            .args(["web", "--no-open", "--listen", &format!("0.0.0.0:{port}")])
+            .arg("--token-file")
+            .arg(&token_file)
+            .args(["--allowed-host", "toolnet.example"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut child = serve();
+    let form = [("Content-Type", "application/x-www-form-urlencoded")];
+    let post = |path: &str, body: &str| http(port, "POST", path, &host, &form, body);
+    let state = |cookie: &str| http(port, "GET", "/api/state", &host, &[("Cookie", cookie)], "");
+    let session = |response: &str| cookie_of(response, "furmi_session").expect("a session cookie");
+
+    let short = post("/", &format!("token={TEST_TOKEN}"));
+    assert!(short.contains("Max-Age=900"), "{short}");
+    let kept = post(
+        "/",
+        &format!("username=furmi+dashboard&token={TEST_TOKEN}&remember=1"),
+    );
+    assert!(kept.contains("Max-Age=2592000"), "{kept}");
+    let (short, kept) = (session(&short), session(&kept));
+
+    // The link `open --print` gives is the one this dashboard answers to.
+    let printed = ok(run(furmi(home.path()).args(["open", "--print"])));
+    assert_eq!(
+        stdout(&printed).trim(),
+        format!("http://{host}/?token={TEST_TOKEN}")
+    );
+    // Without --print the token stays off the terminal.
+    let told = ok(run(furmi(home.path()).arg("open")));
+    assert!(!stdout(&told).contains(TEST_TOKEN), "{}", stdout(&told));
+
+    // A signed-in page makes a device link, with the token it was served.
+    let invite = |cookie: &str| {
+        let page = http(port, "GET", "/", &host, &[("Cookie", cookie)], "");
+        let marker = "name=\"furmi-token\" content=\"";
+        let start = page.find(marker).expect("token meta tag") + marker.len();
+        let made = http(
+            port,
+            "POST",
+            "/api/session/invite",
+            &host,
+            &[
+                ("Cookie", cookie),
+                ("X-Furmi-Token", &page[start..start + 32]),
+            ],
+            "{}",
+        );
+        assert!(made.starts_with("HTTP/1.1 200"), "{made}");
+        assert!(!made.contains(TEST_TOKEN), "{made}");
+        let json: serde_json::Value =
+            serde_json::from_str(made.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(json["qr"].as_str().unwrap().contains("<svg"), "{json}");
+        let url = json["url"].as_str().unwrap();
+        let code = url
+            .strip_prefix(&format!("http://{host}/?pair="))
+            .unwrap_or_else(|| panic!("{url}"));
+        (code.to_string(), json["may_remember"] == true)
+    };
+    // Nobody without a session gets one.
+    let anonymous = post("/api/session/invite", "{}");
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+
+    // A short session's link makes a short session, whatever the form asks.
+    let (code, may_remember) = invite(&short);
+    assert!(!may_remember);
+    let html = [("Accept", "text/html")];
+    let path = format!("/?pair={code}");
+    // Opening it (twice, as a link preview would) doesn't use it up.
+    for _ in 0..2 {
+        let opened = http(port, "GET", &path, &host, &html, "");
+        assert!(opened.contains("Sign in this device"), "{opened}");
+        assert!(!opened.contains("furmi_session="), "{opened}");
+    }
+    let joined = post("/", &format!("pair={code}&remember=1"));
+    assert!(joined.starts_with("HTTP/1.1 303"), "{joined}");
+    assert!(joined.contains("Max-Age=900"), "{joined}");
+    assert!(state(&session(&joined)).starts_with("HTTP/1.1 200"));
+    let again = post("/", &format!("pair={code}"));
+    assert!(again.starts_with("HTTP/1.1 401"), "{again}");
+    assert!(again.contains("no longer works"), "{again}");
+
+    // A remembered session's link can be remembered too.
+    let (code, may_remember) = invite(&kept);
+    assert!(may_remember);
+    let joined = post("/", &format!("pair={code}&remember=1"));
+    assert!(joined.contains("Max-Age=2592000"), "{joined}");
+
+    // A restart keeps the remembered browser and drops the short one.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let mut child = serve();
+    let after = state(&kept);
+    assert!(after.starts_with("HTTP/1.1 200"), "{after}");
+    assert!(state(&short).starts_with("HTTP/1.1 401"));
+
+    // A new token ends it.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    std::fs::write(&token_file, "a-different-token-of-decent-length\n").unwrap();
+    let mut child = serve();
+    let rotated = state(&kept);
+    assert!(rotated.starts_with("HTTP/1.1 401"), "{rotated}");
 
     child.kill().unwrap();
     child.wait().unwrap();
@@ -1819,10 +1940,38 @@ fn start_runs_the_runner_and_the_dashboard_together() {
     assert!(http_get(port, "/api/state").contains("\"alive\":true"));
 
     // Ctrl-C reaches both in a terminal; here, stop each by hand.
-    let runner_pid = status_pid(home.path(), "runner").unwrap();
+    let runner_pid = wait_for_new_pid(home.path(), "runner", "");
     child.kill().unwrap();
     child.wait().unwrap();
-    Command::new("kill").arg(runner_pid).status().unwrap();
+    // Checked: nothing else would stop a runner this misses.
+    let killed = Command::new("kill").arg(runner_pid).status().unwrap();
+    assert!(killed.success(), "{killed}");
+    assert!(wait_for_runner(home.path(), false).contains("NOT running"));
+}
+
+/// The heartbeat (`runner.json`) is first written after a runner's first pass,
+/// so until then it is missing, or still the previous runner's. The pid has to
+/// come from the lock the live one holds.
+#[test]
+fn status_gives_the_pid_of_the_runner_holding_the_lock() {
+    let home = tempfile::tempdir().unwrap();
+    init(home.path());
+    // A runner that has claimed the home and not finished a pass yet.
+    let mut lock = std::fs::File::create(home.path().join(".runner.lock")).unwrap();
+    lock.try_lock().unwrap();
+    std::io::Write::write_all(&mut lock, b"4242").unwrap();
+
+    assert_eq!(status_pid(home.path(), "runner").as_deref(), Some("4242"));
+
+    std::fs::write(
+        home.path().join("runner.json"),
+        r#"{"pid":1111,"started_at":"2026-01-01T00:00:00+00:00","last_tick_at":null}"#,
+    )
+    .unwrap();
+    assert_eq!(status_pid(home.path(), "runner").as_deref(), Some("4242"));
+    let json = stdout(&ok(run(furmi(home.path()).args(["status", "--json"]))));
+    assert!(json.contains("\"pid\": 4242"), "{json}");
+    assert!(!json.contains("1111"), "{json}");
 }
 
 /// Waits until `furmi status` reports the runner as `up` (or not), up to five

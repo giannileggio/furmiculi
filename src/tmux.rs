@@ -204,28 +204,19 @@ pub fn terminate_window(session: &str, window: &str, grace: Duration) -> Result<
 /// captured. A dead or missing window is a no-op.
 pub fn stop_processes(session: &str, window: &str, grace: Duration) {
     if let Some(pid) = pane_pid(session, window) {
-        stop_group(pid, grace);
-    }
-}
-
-/// SIGTERM to the process group `pgid` leads, then SIGKILL if it's still there
-/// after `grace`. A group that's already gone is a no-op.
-pub fn stop_group(pgid: i32, grace: Duration) {
-    if pgid <= 0 {
-        return;
-    }
-    let group_alive = || {
-        // SAFETY: signal 0 only checks that the group exists.
-        unsafe { libc::kill(-pgid, 0) == 0 }
-    };
-    // SAFETY: plain libc calls.
-    unsafe { libc::kill(-pgid, libc::SIGTERM) };
-    let deadline = Instant::now() + grace;
-    while group_alive() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    if group_alive() {
-        unsafe { libc::kill(-pgid, libc::SIGKILL) };
+        let group_alive = || {
+            // SAFETY: signal 0 only checks that the group exists.
+            unsafe { libc::kill(-pid, 0) == 0 }
+        };
+        // SAFETY: plain libc calls; the pane's process leads its own group.
+        unsafe { libc::kill(-pid, libc::SIGTERM) };
+        let deadline = Instant::now() + grace;
+        while group_alive() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if group_alive() {
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
     }
 }
 

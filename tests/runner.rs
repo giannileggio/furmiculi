@@ -5,6 +5,7 @@
 //! (via `TMUX_TMPDIR`), so nothing touches the real user's tmux or files.
 //! Needs `tmux` and `git`, like the runner itself.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -154,14 +155,16 @@ impl Env {
         self.field(id, "status").unwrap()
     }
 
-    /// Runs `furmi exec` for `id` the way the runner's tmux window would, with
-    /// no runner or polling loop anywhere.
+    /// Runs `furmi exec` for `id` the way the runner's tmux window would
+    /// (leading a process group of its own), with no runner or polling loop
+    /// anywhere.
     fn exec(&self, id: &str) -> (Output, PathBuf) {
         let status = self.home.path().join(format!("logs/{id}.1.exit"));
         let out = self
             .furmi()
             .args(["exec", id, "--status-file"])
             .arg(&status)
+            .process_group(0)
             .output()
             .unwrap();
         (out, status)
@@ -522,6 +525,44 @@ fn exec_stops_a_headless_attempt_at_its_timeout_with_no_runner() {
     });
 }
 
+/// Cancels a task running `prompt`, which writes the pid of a process that
+/// ignores SIGTERM to `$FURMI_HOME/pid.txt`, and checks that it is gone.
+fn cancel_kills(prompt: &str) {
+    let env = Env::new("");
+    env.add("stubborn", prompt, &[]);
+    env.tick();
+    let file = env.home.path().join("pid.txt");
+    wait_for("the agent to start", Duration::from_secs(30), || {
+        std::fs::read_to_string(&file).is_ok_and(|s| s.ends_with('\n'))
+    });
+    let pid = std::fs::read_to_string(&file).unwrap().trim().to_string();
+    assert!(alive(&pid), "the process is running");
+
+    env.furmi_ok(&["cancel", "stubborn"]);
+
+    let gone = (0..20).any(|_| {
+        std::thread::sleep(Duration::from_millis(300));
+        !alive(&pid)
+    });
+    if !gone {
+        // Don't leave it behind when the test fails.
+        let _ = Command::new("kill").args(["-9", &pid]).status();
+    }
+    assert!(gone, "the process outlived `furmi cancel`");
+}
+
+#[test]
+fn cancel_kills_an_agent_that_ignores_sigterm() {
+    cancel_kills("trap '' TERM HUP; echo $$ > \"$FURMI_HOME/pid.txt\"; exec sleep 300");
+}
+
+#[test]
+fn cancel_kills_what_an_agent_started_and_ignores_sigterm() {
+    // The agent itself goes at the first signal; what it started doesn't, and
+    // only the force-kill reaches that.
+    cancel_kills("(trap '' TERM HUP; exec sleep 300) & echo $! > \"$FURMI_HOME/pid.txt\"; wait");
+}
+
 #[test]
 fn an_interactive_attempt_is_never_timed_out() {
     // `timeout` is for headless attempts only: an interactive session waits
@@ -565,6 +606,37 @@ fn a_child_left_holding_the_pipes_does_not_stall_the_run() {
     );
     let log = std::fs::read_to_string(env.home.path().join("logs/leaky.1.log")).unwrap();
     assert!(log.contains("done"), "{log}");
+}
+
+#[test]
+fn killing_furmi_exec_takes_the_agent_with_it() {
+    // Out of memory, say. The runner counts it as an interruption and starts
+    // another attempt, so the first agent must not still be working.
+    let env = Env::new("");
+    env.add(
+        "orphan",
+        "echo \"$$ $PPID\" > \"$FURMI_HOME/pid.txt\"; exec sleep 300",
+        &[],
+    );
+    env.tick();
+    let file = env.home.path().join("pid.txt");
+    wait_for("the agent to start", Duration::from_secs(30), || {
+        std::fs::read_to_string(&file).is_ok_and(|s| s.ends_with('\n'))
+    });
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (agent, exec) = text.trim().split_once(' ').unwrap();
+
+    let killed = Command::new("kill").args(["-9", exec]).status().unwrap();
+    assert!(killed.success(), "{killed}");
+
+    let gone = (0..20).any(|_| {
+        std::thread::sleep(Duration::from_millis(300));
+        !alive(agent)
+    });
+    if !gone {
+        let _ = Command::new("kill").args(["-9", agent]).status();
+    }
+    assert!(gone, "the agent outlived `furmi exec`");
 }
 
 /// pi retries a transient provider error in-process. The error appears in

@@ -6,6 +6,27 @@ lists what changed between them.
 
 ## Unreleased
 
+Signing in to a dashboard that serves other machines
+
+- **Keep this browser signed in** (off by default) on the sign-in page: 30 days
+  without a visit instead of 15 minutes, kept across restarts, and ended by a
+  new token or **Sign out everywhere**.
+- **Setup → Add a device** shows a one-use, 5-minute link and its QR code, so a
+  phone can sign in without the token.
+- `furmi open --print` now prints the sign-in link for these dashboards too,
+  and the sign-in page leads with that command.
+- Password managers can save and fill the token.
+- The sign-in page's commands have copy buttons. The dashboard's own copy
+  buttons now also work over plain HTTP, where they could only say they
+  couldn't.
+
+Command line
+
+- `furmi status` (and `status --json`) gives the pid of the runner that is
+  running. Until a new runner finished its first pass it printed an empty pid,
+  or the previous runner's, along with that one's last pass and error.
+  `--json` no longer gives a pid when no runner is running.
+
 Runner
 
 - A headless attempt enforces its own `timeout`. The runner still reaps a
@@ -15,9 +36,8 @@ Runner
   for the agent until the deadline, stops its process group (SIGTERM, then
   SIGKILL after the same 5 seconds) and records `timed out after <timeout>` with
   no exit code, the same record the reaper writes, keeping the log written so
-  far. To do that a headless agent runs in a process group of its own, so the
-  signals the reaper and tmux send to the window are passed on to it.
-  Interactive sessions are unchanged: they wait for the human.
+  far. The agent stays in the window's process group, so cancelling reaches it
+  as before. Interactive sessions are unchanged: they wait for the human.
 
 ## 0.10.0
 

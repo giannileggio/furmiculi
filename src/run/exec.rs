@@ -3,10 +3,9 @@
 //! ended for the runner to reap.
 
 use std::io::{Read, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -92,13 +91,6 @@ pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
         if eff.run.is_some() {
             cmd.stdin(Stdio::null());
         }
-        // A headless agent leads a process group of its own, so stopping it
-        // at its deadline leaves `furmi exec` (the leader of the pane's own
-        // group) alive to record how the attempt ended. An interactive
-        // session keeps the pane's group: it needs the tty's foreground.
-        if eff.mode == Mode::Headless {
-            cmd.process_group(0);
-        }
         let child = cmd
             .spawn()
             .with_context(|| format!("starting `{}`", argv[0]))?;
@@ -109,7 +101,14 @@ pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
     })();
     let (exit, usage) = match spawned {
         Ok((mut child, eff, deadline, logged)) => {
-            install_signal_handlers(&child, eff.mode);
+            // Ctrl-C / Ctrl-\ in the window are meant for the agent; this
+            // process must outlive it to record the status. Ignoring them
+            // only after the spawn keeps the child's handlers default.
+            // SAFETY: plain libc calls with valid constants.
+            unsafe {
+                libc::signal(libc::SIGINT, libc::SIG_IGN);
+                libc::signal(libc::SIGQUIT, libc::SIG_IGN);
+            }
             let mut streamed = None;
             let tees = (eff.mode == Mode::Headless).then(|| {
                 let log = Arc::new(Mutex::new(StreamedLog::create(
@@ -181,6 +180,9 @@ pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
         }
     }
     fsutil::write_atomic(status_file, exit.to_string())?;
+    if matches!(exit, Exit::TimedOut) {
+        kill_own_group();
+    }
     Ok(match exit {
         Exit::Code(c) => ExitCode::from(c.clamp(0, 255) as u8),
         Exit::Signal(_) | Exit::TimedOut => ExitCode::FAILURE,
@@ -190,73 +192,6 @@ pub fn exec(home: &Home, id: &str, status_file: &Path) -> Result<ExitCode> {
 /// How long [`wait_for_agent`] sleeps between checks of the agent: a deadline
 /// is noticed within a tenth of a second, without spinning.
 const WAIT_POLL: Duration = Duration::from_millis(100);
-
-/// The agent's process group, for [`on_signal`].
-static AGENT_PGID: AtomicI32 = AtomicI32::new(0);
-
-/// Set when the attempt is being stopped from outside: the reaper has timed
-/// it out and is stopping the window.
-static STOPPING: AtomicBool = AtomicBool::new(false);
-
-/// Passes a signal on to the agent's process group, and remembers that the
-/// attempt is being stopped. Runs in signal context, so it calls nothing but
-/// `kill`, which is async-signal-safe.
-extern "C" fn on_signal(signal: libc::c_int) {
-    let pgid = AGENT_PGID.load(Ordering::Relaxed);
-    if pgid > 0 {
-        // SAFETY: kill is async-signal-safe.
-        unsafe { libc::kill(-pgid, signal) };
-    }
-    if signal == libc::SIGHUP {
-        // The window is gone (tmux lost its server, or the terminal was
-        // closed): this process goes with it, recording nothing, so the
-        // runner requeues the attempt as an interruption rather than a
-        // failure. Before the agent had a group of its own it was hung up on
-        // along with this process; passing it on keeps that.
-        // SAFETY: resetting a disposition and re-raising are
-        // async-signal-safe.
-        unsafe {
-            libc::signal(libc::SIGHUP, libc::SIG_DFL);
-            libc::raise(libc::SIGHUP);
-        }
-        return;
-    }
-    // A Ctrl-C the agent is free to handle. A SIGTERM means the attempt is
-    // over: `furmi exec` is the one that gets the reaper's signals now that
-    // the agent is out of its group, and it has an exit to record.
-    if signal == libc::SIGTERM {
-        STOPPING.store(true, Ordering::Relaxed);
-    }
-}
-
-/// Decides what a signal sent to this process (`furmi exec`) means.
-///
-/// Interactive: Ctrl-C and Ctrl-\ are the agent's, and this process must
-/// outlive it to record the status, so they are ignored. Headless: the agent
-/// leads a group of its own, out of reach of the signals the reaper and tmux
-/// send to the window, so they are passed on to it (see [`on_signal`]).
-///
-/// Installing the handlers only after the spawn keeps the child's own
-/// dispositions default, as it inherits them across `exec`.
-fn install_signal_handlers(child: &Child, mode: Mode) {
-    // SAFETY: plain libc calls with valid constants; the handler only calls
-    // `kill` and touches atomics.
-    unsafe {
-        match mode {
-            Mode::Interactive => {
-                libc::signal(libc::SIGINT, libc::SIG_IGN);
-                libc::signal(libc::SIGQUIT, libc::SIG_IGN);
-            }
-            Mode::Headless => {
-                AGENT_PGID.store(child.id() as i32, Ordering::Relaxed);
-                let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-                for sig in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
-                    libc::signal(sig, handler);
-                }
-            }
-        }
-    }
-}
 
 /// How a wait for the agent ended.
 enum Ending {
@@ -279,12 +214,6 @@ fn wait_for_agent(child: &mut Child, deadline: Option<Instant>) -> Result<Ending
         if let Some(status) = child.try_wait()? {
             return Ok(Ending::Exited(status));
         }
-        if STOPPING.load(Ordering::Relaxed) {
-            // Stopped from outside: the agent's group has the signal (see
-            // `on_signal`), and the grace the reaper would give it is ours to
-            // count out.
-            return Ok(Ending::Exited(stop_agent(child)?));
-        }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             stop_agent(child)?;
@@ -294,11 +223,58 @@ fn wait_for_agent(child: &mut Child, deadline: Option<Instant>) -> Result<Ending
     }
 }
 
-/// Stops the agent's process group (SIGTERM, then SIGKILL after the grace the
-/// reaper gives it) and reaps it, so nothing it started is left running.
-fn stop_agent(child: &mut Child) -> std::io::Result<ExitStatus> {
-    tmux::stop_group(child.id() as i32, tmux::STOP_GRACE);
-    child.wait()
+/// Whether this process leads its process group, as it does in its tmux
+/// window. Only then is the group the attempt's own, and safe to signal: run
+/// by hand from a script, it would be the script's.
+fn leads_group() -> bool {
+    // SAFETY: plain libc calls that can't fail.
+    unsafe { libc::getpgrp() == libc::getpid() }
+}
+
+/// Stops the agent at its deadline: SIGTERM to the window's process group,
+/// then, after the grace the reaper gives it, the agent is killed. This process
+/// ignores that SIGTERM, and kills what is left of the group only once the
+/// attempt is on record (see [`kill_own_group`]).
+///
+/// The agent stays in this group, rather than one of its own, so that whoever
+/// stops the window, or the kernel when this process dies, still reaches it.
+fn stop_agent(child: &mut Child) -> std::io::Result<()> {
+    let group = leads_group();
+    let pid = child.id() as i32;
+    // SAFETY: plain libc calls with valid constants. A pid of 0 is this
+    // process's own group, which it leads.
+    unsafe {
+        if group {
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            libc::kill(0, libc::SIGTERM);
+        } else {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
+    let deadline = Instant::now() + tmux::STOP_GRACE;
+    while Instant::now() < deadline {
+        // What the agent started gets the whole grace too, and there is no
+        // asking whether any of it is left: the group includes this process.
+        if child.try_wait()?.is_some() && !group {
+            return Ok(());
+        }
+        std::thread::sleep(WAIT_POLL);
+    }
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+        child.wait()?;
+    }
+    Ok(())
+}
+
+/// SIGKILL to whatever a timed-out attempt left in the window's group, this
+/// process included, so it comes last.
+fn kill_own_group() {
+    if leads_group() {
+        // SAFETY: plain libc call; 0 is the group this process leads.
+        unsafe { libc::kill(0, libc::SIGKILL) };
+    }
 }
 
 /// Most of an attempt's output kept in its log file: a runaway agent can't

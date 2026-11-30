@@ -156,7 +156,7 @@ furmi add --priority 5 "The urgent one"   # starts before waiting tasks with a l
 
 furmi start             # the runner and the dashboard together (--no-open: no browser)
 furmi start -d          # ...in the background: prints the URL and returns
-furmi open              # the running dashboard in your browser, signed in
+furmi open              # the running dashboard in your browser, signed in (--print: just the link)
 furmi stop              # stop the dashboard and the runner (work already underway keeps going in tmux)
 furmi restart           # stop them and start them again the way they were started, on the installed binary
 furmi agents            # which coding agents are installed, and how to install the rest
@@ -403,6 +403,8 @@ machines instead, behind a bearer token and a `Host` allowlist (`--listen`,
 `--token-file`, `--allowed-host`). It speaks plain HTTP: put `tailscale serve`
 or an SSH tunnel (`ssh -L 7433:127.0.0.1:7433 your-box`) in front of it. See
 [docs/REMOTE.md](docs/REMOTE.md) for the setup, the flags and the session cookie.
+To sign a browser in, run `furmi open --print` on that machine; a signed-in
+browser can add a phone from **Setup → Add a device** with a QR code.
 `furmi node add` (over SSH) shows several machines' queues in one dashboard, and lets you
 queue and manage tasks on any of them (see the same page).
 

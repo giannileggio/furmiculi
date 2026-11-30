@@ -3,6 +3,7 @@
 <head>
 <meta name="furmi-token" content="__FURMI_TOKEN__">
 <meta name="furmi-gated" content="__FURMI_GATED__">
+<meta name="furmi-remote" content="__FURMI_REMOTE__">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Furmiculi</title>
@@ -207,6 +208,8 @@
     align-items: center; justify-content: center; padding: 20px; z-index: 10;
   }
   .overlay.active { display: flex; }
+  #device-qr { display: block; margin: 0 16px 8px; background: #fff; border-radius: 8px; }
+  #device-url { overflow-wrap: anywhere; user-select: all; }
   /* Opened from a task view, the log sits on top of it and hands back to it. */
   #logs-overlay { z-index: 12; }
   .modal {
@@ -344,7 +347,8 @@
   ul.agents .allow-label { color: var(--muted); font-size: 12px; }
   form.limits { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 16px 12px; font-size: 13px; }
   form.limits input { width: 56px; margin-left: 6px; }
-  form.limits button { font-size: 11px; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
+  div.limits { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 16px 8px; font-size: 13px; }
+  form.limits button, div.limits button { font-size: 11px; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
   p.hint { margin: 0; padding: 0 16px 12px; font-size: 12px; color: var(--muted); }
   .badge.active { color: var(--done); }
   .badge.paused { color: var(--cancelled); }
@@ -921,8 +925,14 @@
         <form class="limits" id="signin-form">
           <button type="button" id="sign-out">Sign out of this browser</button>
           <button type="button" id="sign-out-all">Sign out everywhere</button>
+          <button type="button" id="add-device" hidden>Add a device</button>
         </form>
         <p class="hint" id="signin-hint"></p>
+        <div id="device-link" hidden>
+          <img id="device-qr" alt="QR code of the link below" width="220" height="220">
+          <div class="limits"><code id="device-url"></code><button type="button" id="device-copy">Copy link</button></div>
+          <p class="hint" id="device-hint"></p>
+        </div>
       </div>
 
       <h3 class="sub">Checks</h3>
@@ -2346,8 +2356,7 @@ document.getElementById("logs-wrap").addEventListener("click", () => {
   applyWrap();
 });
 document.getElementById("logs-copy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(logsRaw); toast("Copied the log", true); }
-  catch (e) { toast("Couldn't copy: select the text and copy it by hand"); }
+  await copyText(logsRaw, "Copied the log");
 });
 document.getElementById("logs-download").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([logsRaw], { type: "text/plain" }));
@@ -3043,8 +3052,29 @@ function renderAgents(agents) {
 }
 
 async function copyText(text, msg = "Copied") {
-  try { await navigator.clipboard.writeText(text); toast(msg, true); }
-  catch (e) { toast("Couldn't copy: select the text and copy it by hand"); }
+  if (await writeClipboard(text)) toast(msg, true);
+  else toast("Couldn't copy: select the text and copy it by hand");
+}
+
+// `navigator.clipboard` only exists over HTTPS or on loopback, and a dashboard
+// serving other machines is usually plain HTTP: there, the older copy command
+// does it, from a text box that lasts as long as the call.
+async function writeClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* try the other way */ }
+  }
+  const back = document.activeElement;
+  const box = document.createElement("textarea");
+  box.value = text;
+  box.setAttribute("readonly", "");
+  box.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+  document.body.append(box);
+  box.select();
+  let copied = false;
+  try { copied = document.execCommand("copy"); } catch (e) { /* said below */ }
+  box.remove();
+  back?.focus?.({ preventScroll: true });
+  return copied;
 }
 
 // ---- A prompt to paste into a coding agent
@@ -3228,6 +3258,7 @@ async function checkSetupQuietly() {
 
 // ---- Setup: how agents are told, who hears about endings, who may sign in
 const GATED = document.querySelector('meta[name="furmi-gated"]')?.content === "1";
+const REMOTE = document.querySelector('meta[name="furmi-remote"]')?.content === "1";
 
 async function loadSettings() {
   const res = await fetch("/api/settings", { headers: AUTH() });
@@ -3249,8 +3280,9 @@ function renderSettings(s) {
         `<span class="mono">${escapeHtml(x.ssh)}${x.furmi ? ` (${escapeHtml(x.furmi)})` : ""}</span></li>`).join("");
   const wrap = document.getElementById("signin-wrap");
   wrap.hidden = !GATED;
-  document.getElementById("signin-hint").textContent = s.web.listen
-    ? "This dashboard serves other machines: each browser signs in with the token, and a session ends after 15 idle minutes."
+  document.getElementById("add-device").hidden = !REMOTE;
+  document.getElementById("signin-hint").textContent = REMOTE
+    ? "This dashboard serves other machines: each browser signs in with the token or a device link. A session ends after 15 idle minutes, or after 30 days if the browser was told to stay signed in."
     : "This dashboard asks each browser on this machine to sign in once (furmi open does it), because any program here can reach it. Set trust_local = true under [web] in config.toml to stop asking.";
   const box = document.getElementById("browser-notify");
   box.checked = browserNotifyOn();
@@ -3304,6 +3336,33 @@ async function signOut(all) {
   if (!ok) { toast(data.error || "couldn't sign out"); return; }
   location.reload();
 }
+// A one-use link (and its QR code) that signs another device in, so the token
+// itself never has to be copied to it.
+const deviceLink = document.getElementById("device-link");
+let deviceTimer;
+function dropDeviceLink() {
+  clearTimeout(deviceTimer);
+  deviceLink.hidden = true;
+  document.getElementById("device-url").textContent = "";
+  document.getElementById("device-qr").removeAttribute("src");
+}
+document.getElementById("add-device").addEventListener("click", async () => {
+  const { ok, data } = await post("/api/session/invite", {}).catch(() => ({ ok: false, data: {} }));
+  if (!ok) { toast(data.error || "couldn't make a link"); return; }
+  dropDeviceLink();
+  document.getElementById("device-qr").src = `data:image/svg+xml,${encodeURIComponent(data.qr)}`;
+  document.getElementById("device-url").textContent = data.url;
+  document.getElementById("device-hint").textContent =
+    `Scan it, or open the link on the other device. It works once, for ${data.minutes} minutes.` +
+    (data.may_remember ? "" : " That device will sign out after 15 idle minutes: to let it stay signed in, first sign in here with \u201cKeep this browser signed in\u201d ticked.");
+  deviceLink.hidden = false;
+  document.getElementById("device-qr").onload = () => deviceLink.scrollIntoView({ block: "nearest" });
+  // A dead link isn't worth leaving on screen.
+  deviceTimer = setTimeout(dropDeviceLink, data.minutes * 60 * 1000);
+});
+document.getElementById("device-copy").addEventListener("click",
+  () => copyText(document.getElementById("device-url").textContent, "Copied the link"));
+
 document.getElementById("sign-out").addEventListener("click", () => signOut(false));
 document.getElementById("sign-out-all").addEventListener("click", async () => {
   const sure = await ask({
@@ -3314,6 +3373,7 @@ document.getElementById("sign-out-all").addEventListener("click", async () => {
 });
 
 async function openSetup() {
+  dropDeviceLink();
   setupList.innerHTML = "<li>checking&hellip;</li>";
   agentList.innerHTML = "<li>checking&hellip;</li>";
   setupOverlay.classList.add("active");
