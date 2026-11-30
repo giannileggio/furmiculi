@@ -5,14 +5,22 @@
 //! (via `TMUX_TMPDIR`), so nothing touches the real user's tmux or files.
 //! Needs `tmux` and `git`, like the runner itself.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
+
+mod support;
+
+use support::ChildGuard;
 
 struct Env {
     home: tempfile::TempDir,
     repo: tempfile::TempDir,
     tmux: tempfile::TempDir,
+    /// Every long-lived child this environment spawned, killed and reaped in
+    /// `Drop` even when a test panicked before its own `kill`.
+    children: RefCell<Vec<ChildGuard>>,
 }
 
 /// The tmux session tasks run in (see the config `Env::new` writes).
@@ -51,10 +59,15 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 impl Env {
     fn new(extra_config: &str) -> Env {
+        Env::with_poll(extra_config, "1s")
+    }
+
+    fn with_poll(extra_config: &str, poll_interval: &str) -> Env {
         let env = Env {
             home: tempfile::tempdir().unwrap(),
             repo: tempfile::tempdir().unwrap(),
             tmux: tempfile::tempdir().unwrap(),
+            children: RefCell::new(Vec::new()),
         };
         ok(env
             .furmi()
@@ -64,7 +77,7 @@ impl Env {
         std::fs::write(
             env.home.path().join("config.toml"),
             format!(
-                "[runner]\ntmux_session = \"{SESSION}\"\npoll_interval = \"1s\"\n{extra_config}\n\
+                "[runner]\ntmux_session = \"{SESSION}\"\npoll_interval = \"{poll_interval}\"\n{extra_config}\n\
                  [defaults]\nagent = \"stub\"\nretry_delay = \"1s\"\n\n\
                  [agents.stub]\nheadless = [\"sh\", \"-c\", \"{{prompt}}\"]\n\
                  interactive = [\"sh\", \"-c\", \"{{prompt}}\"]\n"
@@ -173,18 +186,36 @@ impl Env {
     }
 
     /// Runs `furmi run` in the background, like `furmi start` does.
-    fn runner(&self) -> std::process::Child {
-        self.furmi()
-            .arg("run")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap()
+    fn runner(&self) -> ChildGuard {
+        let mut cmd = self.furmi();
+        cmd.arg("run").stdout(Stdio::null()).stderr(Stdio::null());
+        self.spawn(&mut cmd)
+    }
+
+    /// Runs one `furmi run --once` pass in the background.
+    fn run_once(&self) -> ChildGuard {
+        let mut cmd = self.furmi();
+        cmd.args(["run", "--once"]);
+        self.spawn(&mut cmd)
+    }
+
+    /// Spawns a child and hands it to the environment, so it is cleaned up
+    /// when the environment drops.
+    fn spawn(&self, cmd: &mut Command) -> ChildGuard {
+        let child = ChildGuard::spawn(cmd).unwrap();
+        self.children.borrow_mut().push(child.clone());
+        child
     }
 }
 
 impl Drop for Env {
     fn drop(&mut self) {
+        // Before the tmux server: a runner still alive would only see its
+        // windows vanish. Draining kills even while a test still holds a
+        // guard of its own, which is what makes a panic safe.
+        for mut child in self.children.borrow_mut().drain(..) {
+            child.kill_and_wait();
+        }
         self.tmux_kill_server();
     }
 }
@@ -541,13 +572,7 @@ fn only_one_runner_per_home_and_status_notices() {
         |env: &Env| String::from_utf8_lossy(&env.furmi_ok(&["status"]).stdout).into_owned();
     assert!(status(&env).contains("NOT running"));
 
-    let mut runner = env
-        .furmi()
-        .arg("run")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut runner = env.runner();
     wait_for("the runner to show up", Duration::from_secs(10), || {
         status(&env).contains("runner     running")
     });
@@ -669,7 +694,7 @@ fn a_slow_on_finish_does_not_block_other_commands() {
     wait_for("the agent to exit", Duration::from_secs(30), || {
         env.home.path().join("logs/pushy.1.exit").exists()
     });
-    let mut finishing = env.furmi().args(["run", "--once"]).spawn().unwrap();
+    let mut finishing = env.run_once();
     std::thread::sleep(Duration::from_millis(1500)); // now inside the hook
 
     let started = Instant::now();
@@ -981,6 +1006,59 @@ fn a_transient_tmux_error_does_not_requeue_a_running_task() {
 }
 
 // --- crash recovery ------------------------------------------------------------
+
+/// A runner must not keep polling a home that has been removed: with a short
+/// poll interval it notices on its next pass and exits cleanly.
+#[test]
+fn a_runner_stops_shortly_after_its_home_is_removed() {
+    let env = Env::with_poll("", "100ms");
+    let mut runner = env.runner();
+    wait_for("the runner to pass", Duration::from_secs(10), || {
+        env.home.path().join("runner.json").exists()
+    });
+
+    // Moved away rather than deleted: the live runner can write a heartbeat
+    // in the middle of a recursive delete, which then fails with "Directory
+    // not empty" (seen on macOS). A rename takes the home away in one step.
+    std::fs::rename(env.home.path(), env.tmux.path().join("gone")).unwrap();
+
+    wait_for("the runner to stop", Duration::from_secs(10), || {
+        runner.try_wait().unwrap().is_some()
+    });
+    assert!(
+        runner.wait().unwrap().success(),
+        "a runner whose home is gone stops cleanly"
+    );
+}
+
+/// The environment guard kills and reaps a spawned runner when it drops,
+/// even while the test still holds the runner's own handle. A panicking test
+/// never reaches its `kill`, so this is what keeps `cargo test` from leaving
+/// a runner behind.
+#[test]
+fn the_env_guard_kills_a_spawned_runner_on_drop() {
+    let env = Env::new("");
+    let mut runner = env.runner();
+    wait_for("the runner to pass", Duration::from_secs(10), || {
+        env.home.path().join("runner.json").exists()
+    });
+    let pid = runner.id().to_string();
+    assert!(alive(&pid), "the runner started");
+
+    drop(env);
+
+    wait_for(
+        "the env guard to kill the runner",
+        Duration::from_secs(10),
+        || !alive(&pid),
+    );
+    // The handle is still alive here: the environment, not the handle's own
+    // drop, did the killing.
+    assert!(
+        runner.try_wait().unwrap().is_some(),
+        "the runner was reaped"
+    );
+}
 
 /// `furmi run` killed outright (SIGKILL: no cleanup, no signal
 /// handlers) while a task is running, then started again. The

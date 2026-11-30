@@ -10,6 +10,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+mod support;
+
+use support::ChildGuard;
+
 /// A fresh `furmi` invocation against `home`. `$HOME` is also pointed at it, so
 /// the global-skill links `furmi init` may touch land inside the temp dir
 /// instead of the real user home.
@@ -2151,13 +2155,15 @@ fn stop_stops_a_runner_and_is_calm_when_there_is_none() {
     let out = stdout(&ok(run(furmi(home.path()).arg("stop"))));
     assert!(out.contains("isn't running"), "{out}");
 
-    // A runner as `furmi run` would leave it, in the background.
-    let mut runner = furmi(home.path())
-        .arg("run")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    // A runner as `furmi run` would leave it, in the background. The guard
+    // kills it if an assertion below panics before `furmi stop` does.
+    let mut runner = ChildGuard::spawn(
+        furmi(home.path())
+            .arg("run")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     assert!(wait_for_runner(home.path(), true).contains("running (pid"));
 
     let out = stdout(&ok(run(furmi(home.path()).arg("stop"))));
