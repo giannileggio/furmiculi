@@ -1017,7 +1017,10 @@ fn a_runner_stops_shortly_after_its_home_is_removed() {
         env.home.path().join("runner.json").exists()
     });
 
-    std::fs::remove_dir_all(env.home.path()).unwrap();
+    // Moved away rather than deleted: the live runner can write a heartbeat
+    // in the middle of a recursive delete, which then fails with "Directory
+    // not empty" (seen on macOS). A rename takes the home away in one step.
+    std::fs::rename(env.home.path(), env.tmux.path().join("gone")).unwrap();
 
     wait_for("the runner to stop", Duration::from_secs(10), || {
         runner.try_wait().unwrap().is_some()
