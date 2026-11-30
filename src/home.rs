@@ -412,6 +412,19 @@ pub fn contract_tilde(path: &Path) -> String {
 mod tests {
     use super::*;
 
+    /// Waits up to a second for a lock this test just dropped to be free.
+    /// Other tests start programs from this same process, and a child holds a
+    /// copy of every open file until its `exec`, so the lock can outlive the
+    /// drop by a few milliseconds.
+    fn assert_released<T: std::fmt::Debug>(holder: impl Fn() -> Option<T>) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while holder().is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let left = holder();
+        assert!(left.is_none(), "the lock is still held: {left:?}");
+    }
+
     #[test]
     fn a_dashboard_records_itself_only_while_it_serves() {
         let dir = tempfile::tempdir().unwrap();
@@ -434,7 +447,7 @@ mod tests {
         // Once it's gone, the file is ignored: a crashed dashboard's pid may
         // have been reused by now.
         drop(claim);
-        assert_eq!(home.dashboard(), None);
+        assert_released(|| home.dashboard());
     }
 
     #[test]
@@ -553,7 +566,7 @@ mod tests {
 
         // Once released, the leftover file is not mistaken for a live runner.
         drop(claim);
-        assert_eq!(home.runner_pid(), None);
+        assert_released(|| home.runner_pid());
     }
 
     #[test]
