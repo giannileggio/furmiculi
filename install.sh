@@ -4,7 +4,7 @@
 # from any repo:
 #
 #   curl --proto '=https' --tlsv1.2 -LsSf \
-#     https://raw.githubusercontent.com/giannileggio/furmiculi/main/install.sh | sh
+#     https://giannileggio.com/furmi/install.sh | sh
 #
 # Set FURMI_NO_SKILL=1 to skip the question (scripted installs),
 # FURMI_VERSION=0.8.0 to install that release instead of the latest, or

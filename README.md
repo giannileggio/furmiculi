@@ -53,7 +53,7 @@ from any repo.
 Install (Linux or macOS; needs git and tmux):
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/giannileggio/furmiculi/main/install.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://giannileggio.com/furmi/install.sh | sh
 ```
 
 It ends by asking whether to let your coding agents queue tasks from any repo.
@@ -83,7 +83,7 @@ to tmux and uses Unix signals.
 ## Install
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/giannileggio/furmiculi/main/install.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://giannileggio.com/furmi/install.sh | sh
 ```
 
 That script runs the release installer for this platform, then asks whether to

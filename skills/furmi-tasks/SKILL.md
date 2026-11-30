@@ -10,7 +10,7 @@ and tmux), then run `furmi init` to set up `~/.furmiculi`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://raw.githubusercontent.com/giannileggio/furmiculi/main/install.sh | sh
+  https://giannileggio.com/furmi/install.sh | sh
 ```
 
 The queue lives in `~/.furmiculi`. The full format is in `~/.furmiculi/FORMAT.md`; read
