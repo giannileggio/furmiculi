@@ -225,9 +225,10 @@ session ends with a plain `furmi done`, run by you or by the agent.
 `worktree: false`. It respects `max_parallel` and `max_parallel_per_repo`
 (counted per repository, however its path is spelled) and never runs two
 `worktree: false` tasks in the same checkout at once. It retries failures
-after `retry_delay`, kills attempts that exceed `timeout`, runs `on_finish`
-on success, and moves finished tasks to `archive/`. Each attempt's output is
-saved to `logs/<id>.<attempt>.log`.
+after `retry_delay`, kills attempts that exceed `timeout` (the attempt itself
+does that at the deadline, so one left behind by a runner that died still
+stops), runs `on_finish` on success, and moves finished tasks to `archive/`.
+Each attempt's output is saved to `logs/<id>.<attempt>.log`.
 
 `--run` (`run:` in the file) queues a plain shell command instead of an agent,
 for the chores around the agents' work: it goes through `sh -c` with no prompt,
@@ -324,7 +325,9 @@ What `furmi` does so that a bad day doesn't lose work:
   at once without using a retry. Headless output is streamed to the log file
   as it's produced, so it survives tmux dying too.
 - **Timeouts really stop the agent**: SIGTERM to its process group, then
-  SIGKILL.
+  SIGKILL after 5 seconds. The attempt does that itself at the deadline, and
+  the runner does it too, so a runner that died (or a provider that stopped
+  answering) doesn't leave an agent running for ever.
 - **Guard rails.** A schedule won't enqueue a new run while its last one is
   still queued (unless `allow_overlap: true`).
 - **Safe git handling.** A reused worktree must belong to the repo, `furmi`

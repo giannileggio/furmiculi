@@ -27,6 +27,18 @@ Command line
   or the previous runner's, along with that one's last pass and error.
   `--json` no longer gives a pid when no runner is running.
 
+Runner
+
+- A headless attempt enforces its own `timeout`. The runner still reaps a
+  timed-out task, but it may not be there — killed, or never started again —
+  and `furmi exec` used to wait with no deadline of its own: an agent hung on a
+  provider that stopped answering sat in `child.wait()` for days. It now waits
+  for the agent until the deadline, stops its process group (SIGTERM, then
+  SIGKILL after the same 5 seconds) and records `timed out after <timeout>` with
+  no exit code, the same record the reaper writes, keeping the log written so
+  far. The agent stays in the window's process group, so cancelling reaches it
+  as before. Interactive sessions are unchanged: they wait for the human.
+
 Agents and tasks
 
 - A preset whose `headless` argv has no `{prompt}` (nor a `{prompt_file}`) is

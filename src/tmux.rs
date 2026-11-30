@@ -189,6 +189,9 @@ pub fn attach(session: &str, window: Option<&str>) -> anyhow::Error {
     anyhow::Error::new(err).context("running tmux (is it installed?)")
 }
 
+/// How long a process group gets between SIGTERM and SIGKILL.
+pub const STOP_GRACE: Duration = Duration::from_secs(5);
+
 /// Stops what runs in the window, then removes it. See [`stop_processes`].
 pub fn terminate_window(session: &str, window: &str, grace: Duration) -> Result<()> {
     stop_processes(session, window, grace);

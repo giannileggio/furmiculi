@@ -21,9 +21,6 @@ use super::log::log;
 use super::usage::read_usage;
 use super::{load_tasks, log_file, status_file, usage_file};
 
-/// How long a stopped agent gets to exit after SIGTERM before SIGKILL.
-const STOP_GRACE: Duration = Duration::from_secs(5);
-
 pub(super) enum Outcome {
     Succeeded(i32),
     Failed {
@@ -92,7 +89,7 @@ pub(super) fn poll_running(
         }
         let mut stop_agent = false;
         let mut outcome = match (exit, pane) {
-            (Some(exit), _) => exit_outcome(eff.mode, exit),
+            (Some(exit), _) => exit_outcome(eff.mode, eff.timeout, exit),
             (None, None) => Outcome::Interrupted("tmux window disappeared".into()),
             // `furmi exec` writes the status before exiting, so a dead pane
             // without one means `furmi exec` itself was killed (or the agent
@@ -104,17 +101,13 @@ pub(super) fn poll_running(
             ),
             (None, Some(_)) if eff.mode == Mode::Headless && timed_out(&task, &eff, now) => {
                 stop_agent = true;
-                Outcome::Failed {
-                    error: format!("timed out after {}", crate::duration::format(eff.timeout)),
-                    exit_code: None,
-                    retry: true,
-                }
+                timed_out_outcome(eff.timeout)
             }
             (None, Some(_)) => continue,
         };
         if pane.is_some() {
             if stop_agent {
-                tmux::stop_processes(&session, &window, STOP_GRACE);
+                tmux::stop_processes(&session, &window, tmux::STOP_GRACE);
             }
             save_log(home, &task, &session, &window);
             // If tmux fails here the task's file hasn't been touched, so
@@ -370,7 +363,7 @@ pub(super) fn note_in_log(home: &Home, task: &Task, note: &str) {
     let _ = writeln!(file, "\n[furmi] {note}");
 }
 
-fn exit_outcome(mode: Mode, exit: Exit) -> Outcome {
+fn exit_outcome(mode: Mode, timeout: Duration, exit: Exit) -> Outcome {
     match (mode, exit) {
         (Mode::Interactive, _) => Outcome::NeedsReview,
         (Mode::Headless, Exit::Code(0)) => Outcome::Succeeded(0),
@@ -384,6 +377,20 @@ fn exit_outcome(mode: Mode, exit: Exit) -> Outcome {
             exit_code: None,
             retry: true,
         },
+        // `furmi exec` stopped the attempt at its own deadline, whether or
+        // not a runner was there: the same failure the reaper records when
+        // it has to do the stopping itself.
+        (Mode::Headless, Exit::TimedOut) => timed_out_outcome(timeout),
+    }
+}
+
+/// The failure an attempt that outlived its `timeout` is recorded with: no
+/// exit code, and the same wording whoever stopped it.
+fn timed_out_outcome(timeout: Duration) -> Outcome {
+    Outcome::Failed {
+        error: format!("timed out after {}", crate::duration::format(timeout)),
+        exit_code: None,
+        retry: true,
     }
 }
 
@@ -516,23 +523,44 @@ mod tests {
     #[test]
     fn maps_exit_status_to_outcome() {
         use Exit::*;
+        let timeout = Duration::from_secs(60);
         assert!(matches!(
-            exit_outcome(Mode::Headless, Code(0)),
+            exit_outcome(Mode::Headless, timeout, Code(0)),
             Outcome::Succeeded(0)
         ));
         assert!(matches!(
-            exit_outcome(Mode::Headless, Code(2)),
+            exit_outcome(Mode::Headless, timeout, Code(2)),
             Outcome::Failed {
                 exit_code: Some(2),
                 ..
             }
         ));
         assert!(matches!(
-            exit_outcome(Mode::Headless, Signal(9)),
+            exit_outcome(Mode::Headless, timeout, Signal(9)),
             Outcome::Failed { .. }
         ));
         assert!(matches!(
-            exit_outcome(Mode::Interactive, Code(0)),
+            exit_outcome(Mode::Interactive, timeout, Code(0)),
+            Outcome::NeedsReview
+        ));
+    }
+
+    #[test]
+    fn a_timeout_recorded_by_exec_is_the_reapers_own_failure() {
+        // `furmi exec` stopping the attempt itself and the reaper timing it out
+        // have to read the same in the task file: the same error, no exit code.
+        let recorded = exit_outcome(Mode::Headless, Duration::from_secs(120), Exit::TimedOut);
+        assert!(matches!(
+            &recorded,
+            Outcome::Failed {
+                error,
+                exit_code: None,
+                retry: true,
+            } if error == "timed out after 2m"
+        ));
+        // An interactive attempt is never a timeout, whatever record it has.
+        assert!(matches!(
+            exit_outcome(Mode::Interactive, Duration::from_secs(1), Exit::TimedOut),
             Outcome::NeedsReview
         ));
     }

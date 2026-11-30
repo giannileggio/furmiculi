@@ -6,6 +6,7 @@
 //! Needs `tmux` and `git`, like the runner itself.
 
 use std::cell::RefCell;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -165,6 +166,21 @@ impl Env {
             },
         );
         self.field(id, "status").unwrap()
+    }
+
+    /// Runs `furmi exec` for `id` the way the runner's tmux window would
+    /// (leading a process group of its own), with no runner or polling loop
+    /// anywhere.
+    fn exec(&self, id: &str) -> (Output, PathBuf) {
+        let status = self.home.path().join(format!("logs/{id}.1.exit"));
+        let out = self
+            .furmi()
+            .args(["exec", id, "--status-file"])
+            .arg(&status)
+            .process_group(0)
+            .output()
+            .unwrap();
+        (out, status)
     }
 
     fn tmux_kill_server(&self) {
@@ -500,6 +516,111 @@ fn a_timeout_stops_the_agent_and_everything_it_started() {
 }
 
 #[test]
+fn exec_stops_a_headless_attempt_at_its_timeout_with_no_runner() {
+    // The runner enforces `timeout`, but it may not be there: killed, or never
+    // started again after a reboot. Then nothing enforced it, and an agent
+    // waiting on a provider that stopped answering sat in `child.wait()` for
+    // days. The attempt stops itself now.
+    let env = Env::new("");
+    add_command(
+        &env,
+        "own-timeout",
+        "echo working; sleep 300 & echo $! > \"$FURMI_HOME/pid.txt\"; wait",
+        &["--timeout", "2s"],
+    );
+
+    let started = Instant::now();
+    let (out, status) = env.exec("own-timeout");
+    let took = started.elapsed();
+
+    assert!(!out.status.success(), "a timed-out attempt exits non-zero");
+    assert!(
+        took >= Duration::from_secs(2),
+        "stopped before its timeout: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(30),
+        "the timeout never fired: {took:?}"
+    );
+    // The record the reaper would have written: a timeout, no exit code.
+    assert_eq!(std::fs::read_to_string(&status).unwrap(), "timed out");
+    // What it printed before the deadline is kept, and the end of the log says
+    // why it stopped.
+    let log = std::fs::read_to_string(env.home.path().join("logs/own-timeout.1.log")).unwrap();
+    assert!(log.contains("working"), "{log}");
+    assert!(log.contains("timed out after 2s"), "{log}");
+    // The whole group went, not just the shell that was waited on.
+    let pid = std::fs::read_to_string(env.home.path().join("pid.txt")).unwrap();
+    wait_for("the sleep to be killed", Duration::from_secs(10), || {
+        !alive(pid.trim())
+    });
+}
+
+/// Cancels a task running `prompt`, which writes the pid of a process that
+/// ignores SIGTERM to `$FURMI_HOME/pid.txt`, and checks that it is gone.
+fn cancel_kills(prompt: &str) {
+    let env = Env::new("");
+    env.add("stubborn", prompt, &[]);
+    env.tick();
+    let file = env.home.path().join("pid.txt");
+    wait_for("the agent to start", Duration::from_secs(30), || {
+        std::fs::read_to_string(&file).is_ok_and(|s| s.ends_with('\n'))
+    });
+    let pid = std::fs::read_to_string(&file).unwrap().trim().to_string();
+    assert!(alive(&pid), "the process is running");
+
+    env.furmi_ok(&["cancel", "stubborn"]);
+
+    let gone = (0..20).any(|_| {
+        std::thread::sleep(Duration::from_millis(300));
+        !alive(&pid)
+    });
+    if !gone {
+        // Don't leave it behind when the test fails.
+        let _ = Command::new("kill").args(["-9", &pid]).status();
+    }
+    assert!(gone, "the process outlived `furmi cancel`");
+}
+
+#[test]
+fn cancel_kills_an_agent_that_ignores_sigterm() {
+    cancel_kills("trap '' TERM HUP; echo $$ > \"$FURMI_HOME/pid.txt\"; exec sleep 300");
+}
+
+#[test]
+fn cancel_kills_what_an_agent_started_and_ignores_sigterm() {
+    // The agent itself goes at the first signal; what it started doesn't, and
+    // only the force-kill reaches that.
+    cancel_kills("(trap '' TERM HUP; exec sleep 300) & echo $! > \"$FURMI_HOME/pid.txt\"; wait");
+}
+
+#[test]
+fn an_interactive_attempt_is_never_timed_out() {
+    // `timeout` is for headless attempts only: an interactive session waits
+    // for the human in `furmi exec` as it does in the reaper.
+    let env = Env::new("");
+    env.add(
+        "chatty",
+        "sleep 3",
+        &["--mode", "interactive", "--timeout", "1s"],
+    );
+
+    let started = Instant::now();
+    let (out, status) = env.exec("chatty");
+    let took = started.elapsed();
+
+    assert!(
+        out.status.success(),
+        "an interactive session ends with its agent: {out:?}"
+    );
+    assert!(
+        took >= Duration::from_secs(3),
+        "the timeout cut an interactive session short: {took:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&status).unwrap(), "exit 0");
+}
+
+#[test]
 fn a_child_left_holding_the_pipes_does_not_stall_the_run() {
     let env = Env::new("");
     // The agent exits at once, but leaves a `sleep` behind that inherited
@@ -516,6 +637,37 @@ fn a_child_left_holding_the_pipes_does_not_stall_the_run() {
     );
     let log = std::fs::read_to_string(env.home.path().join("logs/leaky.1.log")).unwrap();
     assert!(log.contains("done"), "{log}");
+}
+
+#[test]
+fn killing_furmi_exec_takes_the_agent_with_it() {
+    // Out of memory, say. The runner counts it as an interruption and starts
+    // another attempt, so the first agent must not still be working.
+    let env = Env::new("");
+    env.add(
+        "orphan",
+        "echo \"$$ $PPID\" > \"$FURMI_HOME/pid.txt\"; exec sleep 300",
+        &[],
+    );
+    env.tick();
+    let file = env.home.path().join("pid.txt");
+    wait_for("the agent to start", Duration::from_secs(30), || {
+        std::fs::read_to_string(&file).is_ok_and(|s| s.ends_with('\n'))
+    });
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (agent, exec) = text.trim().split_once(' ').unwrap();
+
+    let killed = Command::new("kill").args(["-9", exec]).status().unwrap();
+    assert!(killed.success(), "{killed}");
+
+    let gone = (0..20).any(|_| {
+        std::thread::sleep(Duration::from_millis(300));
+        !alive(agent)
+    });
+    if !gone {
+        let _ = Command::new("kill").args(["-9", agent]).status();
+    }
+    assert!(gone, "the agent outlived `furmi exec`");
 }
 
 /// pi retries a transient provider error in-process. The error appears in

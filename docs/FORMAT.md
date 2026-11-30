@@ -162,11 +162,16 @@ worktree that can't be created) goes back to `pending` with `scheduled_at`
 pushed out by `retry_delay` while retries remain; then it's `failed`. A task
 that doesn't pass `furmi validate` when its turn comes is failed without
 running. `timeout` applies to headless tasks only (an interactive session
-waits for a human); when it hits, the agent's process group gets SIGTERM and,
-5 seconds later, SIGKILL. If `on_finish` fails after the agent succeeded, the
-task is `failed` without a retry; its worktree keeps the work. `on_finish:
-pr` doesn't open a second PR if the branch already has one, so `furmi done` can
-be re-run after a partial failure.
+waits for a human). The attempt enforces it itself, counting from when the
+agent started: at the deadline the agent's process group gets SIGTERM and,
+5 seconds later, SIGKILL. The log keeps what was written so far, and the
+attempt is recorded as `timed out after <timeout>` with no exit code — even
+if no runner is left to reap it. The runner enforces the same timeout too,
+which covers an attempt whose `furmi exec` died before it could. If
+`on_finish` fails after the agent succeeded, the task is `failed` without a
+retry; its worktree keeps the work. `on_finish: pr` doesn't open a second PR
+if the branch already has one, so `furmi done` can be re-run after a partial
+failure.
 
 A running task whose tmux window is gone without an exit record (a reboot,
 a killed tmux server) is *interrupted*, not failed: it goes back to
