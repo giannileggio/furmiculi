@@ -346,9 +346,10 @@ models_cmd = ["aider", "--list-models"]  # optional: what the form offers
 `headless` and `interactive` are argv lists with `{prompt}` and `{id}`
 placeholders. No shell is involved, so prompts need no quoting. A task's
 `model` (else the agent's `model`) fills `{model}` in `model_args`; with
-neither, nothing is added and the agent picks its own model. A line with
-neither `{prompt}` nor `{prompt_file}` is refused when the config is read — the
-agent would run with nothing to do.
+neither, nothing is added and the agent picks its own model. A `headless` line
+with neither `{prompt}` nor `{prompt_file}` (a file the prompt is written to) is
+refused when the config is read — the agent would run with nothing to do. An
+`interactive` line may take none: that agent opens a UI of its own.
 
 `models_cmd` is how the dashboard asks the agent which models it can run, for
 the **Model** box in its task form: it runs the command (20 seconds at most)
@@ -434,8 +435,8 @@ Where `furmi web` and `furmi start` serve from, and how they guard it. Nothing
 here means loopback only, which is the default and needs no secret. A
 non-loopback `listen` refuses to start with an empty `allowed_hosts` or no
 `token_file`, and every request then needs `Authorization: Bearer` with that
-file's contents (the first page load may pass it as `?token=` instead, and
-gets a cookie for later ones). The first interactive `furmi web` asks the
+file's contents (the first page load may pass it as `?token=` instead, which is
+the link `furmi open --print` prints, and gets a cookie for later ones). The first interactive `furmi web` asks the
 questions and writes this table — including `configured = true` on its own
 when the answer is "this machine only", so it never asks twice; `furmi web
 --setup` asks again. Flags override the table per setting. A table without

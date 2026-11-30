@@ -109,7 +109,7 @@ fall back to `[defaults]`):
 | `--scratch` | No project: run in a new empty folder of its own (`~/.furmiculi/scratch/<id>`, kept until `furmi clean`), for research or drafts. Nothing is committed. Not with `--repo`, `--branch`, `--worktree`, `--no-worktree` or `--on-finish`. |
 | `--id <id>` | File name and id: `a-z`, `0-9`, `-`, starting with a letter or digit. Default: derived from the title, else the prompt's first line. Pass a short descriptive one. |
 | `--title <text>` | One short line saying what the task is doing, shown in `furmi ls` and the dashboard. Always pass it. |
-| `--branch <name>` | Default `furmi/<id>`. |
+| `--branch <name>` | Default `furmi/<id>` for a task in a worktree. |
 | `--worktree`, `--no-worktree` | Run in a dedicated git worktree, or directly in the repo checkout. The second only when the user asks: the agent edits the checkout they may be working in, and `on_finish` commits everything there. |
 | `--agent <name>`, `--model <id>` | See step 1. |
 | `--mode headless\|interactive` | |
@@ -219,8 +219,8 @@ For a draft, give the id and say it will not run until it is queued: they can
 open it in the dashboard, edit it and press Queue, or you can run
 `furmi queue <id>` once they say so. Otherwise tell the user the task id, when
 it will start, and what happens when it finishes (e.g. "opens a PR on
-`furmi/fix-login-redirect`"). Tasks only run while the runner is up, not paused
-and under the day's token budget (see `[runner] daily_token_budget`);
+`furmi/fix-login-redirect`"). Tasks only run while the runner is up and not
+paused, and under the day's tokens when `[runner] daily_token_budget` is set;
 `furmi status` says where it stands, so check it before promising a start
 time. If the runner is down, say that `furmi start` starts it and serves the
 dashboard (`furmi start -d` leaves both running after the shell closes, and

@@ -213,6 +213,12 @@ impl Home {
         self.root.join(".web-sessions")
     }
 
+    /// A remote dashboard's remembered browsers (0600): a file of their own,
+    /// so neither kind of dashboard reads the other's.
+    pub fn web_sessions_remote(&self) -> PathBuf {
+        self.root.join(".web-sessions-remote")
+    }
+
     pub fn web_lock(&self) -> PathBuf {
         self.root.join(".web.lock")
     }

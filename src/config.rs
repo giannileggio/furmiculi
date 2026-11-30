@@ -1041,18 +1041,14 @@ impl Config {
             if agent.headless.is_empty() || agent.interactive.is_empty() {
                 bail!("agents.{name}: `headless` and `interactive` must not be empty");
             }
-            // A preset with no way to receive the prompt runs the task with
-            // nothing to do, and archives it `done` having changed nothing.
-            for (mode, argv) in [
-                ("headless", &agent.headless),
-                ("interactive", &agent.interactive),
-            ] {
-                if !takes_the_prompt(argv) {
-                    bail!(
-                        "agents.{name}.{mode}: no `{{prompt}}` in the argv (nor `{{prompt_file}}`), \
-                         so the task's prompt would never reach the agent"
-                    );
-                }
+            // A headless run has no UI to type into: with no way to receive the
+            // prompt it does nothing, and is archived `done`. An interactive
+            // session opens its own UI, so it may take none.
+            if !takes_the_prompt(&agent.headless) {
+                bail!(
+                    "agents.{name}.headless: no `{{prompt}}` in the argv (nor `{{prompt_file}}`), \
+                     so the task's prompt would never reach the agent"
+                );
             }
         }
         if let Some(agent) = &self.defaults.agent
@@ -1366,15 +1362,13 @@ mod tests {
 
         let e = err(&both("[\"sh\", \"-c\", \"exit 0\"]", ok));
         assert!(e.contains("agents.silent.headless"), "{e}");
-        let e = err(&both(ok, "[\"sh\"]"));
-        assert!(e.contains("agents.silent.interactive"), "{e}");
-
-        // Either placeholder is enough, on either argv: `{prompt_file}` is how
-        // a launcher that would rather read the prompt gets it.
+        // Either placeholder is enough: `{prompt_file}` is how a launcher that
+        // would rather read the prompt gets it. An interactive session opens
+        // its own UI, so it may take neither.
         for text in [
             both(ok, ok),
             both("[\"sh\", \"-c\", \"claude -p < {prompt_file}\"]", ok),
-            both(ok, "[\"sh\", \"-c\", \"claude < {prompt_file}\"]"),
+            both(ok, "[\"nvim\"]"),
         ] {
             assert!(Config::parse(&text).is_ok(), "{text}");
         }

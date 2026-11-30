@@ -6,12 +6,33 @@ lists what changed between them.
 
 ## Unreleased
 
+Signing in to a dashboard that serves other machines
+
+- **Keep this browser signed in** (off by default) on the sign-in page: 30 days
+  without a visit instead of 15 minutes, kept across restarts, and ended by a
+  new token or **Sign out everywhere**.
+- **Setup → Add a device** shows a one-use, 5-minute link and its QR code, so a
+  phone can sign in without the token.
+- `furmi open --print` now prints the sign-in link for these dashboards too,
+  and the sign-in page leads with that command.
+- Password managers can save and fill the token.
+- The sign-in page's commands have copy buttons. The dashboard's own copy
+  buttons now also work over plain HTTP, where they could only say they
+  couldn't.
+
+Command line
+
+- `furmi status` (and `status --json`) gives the pid of the runner that is
+  running. Until a new runner finished its first pass it printed an empty pid,
+  or the previous runner's, along with that one's last pass and error.
+  `--json` no longer gives a pid when no runner is running.
+
 Agents and tasks
 
-- A preset whose `headless` or `interactive` argv has no `{prompt}` (nor a
-  `{prompt_file}`) is refused: the task used to run the agent with no prompt at
-  all, exit 0 and archive `done` having changed nothing. `furmi doctor` and
-  `furmi validate` both report it, naming the preset and the line.
+- A preset whose `headless` argv has no `{prompt}` (nor a `{prompt_file}`) is
+  refused: the task used to run the agent with no prompt at all, exit 0 and
+  archive `done` having changed nothing. `furmi doctor` and `furmi validate`
+  both report it, naming the preset and the line. `interactive` may take none.
 
 ## 0.10.0
 

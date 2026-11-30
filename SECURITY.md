@@ -29,6 +29,9 @@ What it *uses*:
   their own credentials.
 - **`web-token`**, a 128-bit secret it generates for the dashboard, in
   `~/.furmiculi/web-token` (0600 — a group- or world-readable one is refused).
+- **Signed-in browsers.** `.web-sessions` (a local dashboard) and
+  `.web-sessions-remote` (browsers a remote one was asked to remember, for 30
+  days), both 0600. The remembered ones are dropped when the token changes.
 
 ## What counts as trusted
 
@@ -46,7 +49,9 @@ What it *uses*:
 - **Serving other machines is opt-in**, and then the bearer token is the gate:
   a `--allowed-host '*'` entry means any `Host` is accepted and the token is
   the only thing left. It speaks plain HTTP — put `tailscale serve` or an SSH
-  tunnel in front of it, not the open internet.
+  tunnel in front of it, not the open internet. A signed-in browser can make a
+  link (single use, 5 minutes) that signs in one more; treat it, and the one
+  `furmi open --print` shows (which holds the token), as a password.
 - **What a task inherits and commits is limited.** Tasks don't get furmi's own
   notification tokens (`[runner] strip_env` names more), an agent's prompt
   can't be read as an option, and `on_finish` refuses a new file that looks like

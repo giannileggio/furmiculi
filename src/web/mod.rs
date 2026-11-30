@@ -67,14 +67,14 @@ use anyhow::{Context, Result};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use self::auth::{
-    Access, LOCAL_SESSION_TTL, SESSION_TTL, Sessions, TOKEN_HEADER, authenticate,
+    Access, INVITE_TTL, LOCAL_SESSION_TTL, SESSION_TTL, Sessions, TOKEN_HEADER, authenticate,
     dead_session_cookie_expiry, forwarded_https, had_session, hosts_ok, legacy_cookie_expiry,
     origins_ok, random_token, same_token, stripped_location,
 };
 use self::bind::bind;
 use self::detach::{detach, refuse_token_with_detach};
 use self::recovery::{Ask, Why};
-use self::routes::{is_page, route};
+use self::routes::{is_page, query_param, route};
 use self::setup::{Serving, print_remote, setup};
 
 use crate::home::{Home, Launch, contract_tilde};
@@ -139,7 +139,7 @@ const HTML: &str = "text/html; charset=utf-8";
 /// The page a refused browser gets instead of a line of plain text, built out
 /// of what the request already said: the address it used, the page it wanted
 /// (so a deep link survives the token), and where the token lives.
-fn recovery_page(ctx: &Ctx, url: &str, host: &Option<String>, https: bool, why: Why<'_>) -> String {
+fn recovery_page(ctx: &Ctx, url: &str, why: Why<'_>) -> String {
     let path = url.split('?').next().unwrap_or("/");
     let action = format!(
         "/{}",
@@ -148,11 +148,14 @@ fn recovery_page(ctx: &Ctx, url: &str, host: &Option<String>, https: bool, why: 
             .collect::<Vec<_>>()
             .join("/")
     );
+    let open_cmd = ctx
+        .token_from
+        .as_deref()
+        .filter(|from| !from.starts_with('-'))
+        .map(|_| open_command(ctx.home));
     recovery::page(&Ask {
         why,
-        origin: host
-            .as_ref()
-            .map(|h| format!("{}//{h}", if https { "https:" } else { "http:" })),
+        open_cmd: open_cmd.as_deref(),
         action: &action,
         token_from: ctx.token_from.as_deref(),
         local: !ctx.remote,
@@ -162,6 +165,37 @@ fn recovery_page(ctx: &Ctx, url: &str, host: &Option<String>, https: bool, why: 
             LOCAL_SESSION_TTL
         },
     })
+}
+
+/// `furmi open --print` as it has to be typed for this home.
+fn open_command(home: &Home) -> String {
+    if home.is_default() {
+        return "furmi open --print".to_string();
+    }
+    let mut root = contract_tilde(home.root());
+    if root.contains(char::is_whitespace) {
+        root = format!("'{}'", home.root().display());
+    }
+    format!("furmi --home {root} open --print")
+}
+
+/// The sign-in page's fields, out of its `application/x-www-form-urlencoded`
+/// body.
+fn form_field(form: &str, name: &str) -> Option<String> {
+    form.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name).then(|| form_decode(value).trim().to_string())
+    })
+}
+
+/// A QR code of `text` as an SVG, dark on white whatever the page's theme, so
+/// a phone's camera can read it.
+fn qr_svg(text: &str) -> Result<String> {
+    let code = qrcode::QrCode::new(text).map_err(|e| anyhow::anyhow!("making the QR code: {e}"))?;
+    Ok(code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(220, 220)
+        .build())
 }
 
 /// A form field's value as the browser sent it: `+` for a space and `%XX`
@@ -266,7 +300,8 @@ fn run_server(
         index: {
             let page = INDEX_HTML
                 .replace("__FURMI_VERSION__", crate::version::CURRENT)
-                .replace("__FURMI_GATED__", if serving.gated { "1" } else { "" });
+                .replace("__FURMI_GATED__", if serving.gated { "1" } else { "" })
+                .replace("__FURMI_REMOTE__", if serving.remote { "1" } else { "" });
             if serving.gated {
                 page
             } else {
@@ -314,7 +349,9 @@ fn run_server(
         })
     };
     let ctx = &ctx;
-    let sessions = &if serving.remote || !serving.gated {
+    let sessions = &if serving.remote {
+        Sessions::remote(home.web_sessions_remote(), &ctx.token, Instant::now())
+    } else if !serving.gated {
         Sessions::new(SESSION_TTL)
     } else {
         Sessions::kept_in(LOCAL_SESSION_TTL, home.web_sessions(), Instant::now())
@@ -377,31 +414,7 @@ pub fn open(home: &Home, print: bool) -> Result<()> {
     };
     let host = addr.rsplit_once(':').map_or(addr.as_str(), |(h, _)| h);
     if !is_loopback_authority(host) {
-        // A wide bind answers to the names on its allowlist, not to this
-        // machine's loopback, and its token lives where its setup put it.
-        let web = crate::config::Config::load(&home.config_path())
-            .map(|c| c.web)
-            .unwrap_or_default();
-        let name = web
-            .allowed_hosts
-            .iter()
-            .find(|h| !auth::is_any_host(h))
-            .map_or_else(
-                || {
-                    format!(
-                        "http://<this machine's name>:{}",
-                        addr.rsplit_once(':').map_or("7433", |(_, p)| p)
-                    )
-                },
-                |h| url_for(h, &addr),
-            );
-        println!(
-            "This dashboard serves other machines. Open {name}/ and paste the token from {}.",
-            web.token_file
-                .as_deref()
-                .map_or_else(|| "its token file".to_string(), |p| p.display().to_string())
-        );
-        return Ok(());
+        return open_remote(home, &addr, print);
     }
     let web = crate::config::Config::load(&home.config_path())
         .map(|c| c.web)
@@ -432,6 +445,63 @@ pub fn open(home: &Home, print: bool) -> Result<()> {
                 "Couldn't start a browser here; `furmi open --print` shows the link to paste."
             );
         }
+    }
+    Ok(())
+}
+
+/// `furmi open` for a dashboard that serves other machines: there is no
+/// browser here to open, so it says where to go, and with `--print` gives the
+/// link that signs in. The link carries the dashboard's token, which is why it
+/// is only printed when asked for.
+fn open_remote(home: &Home, addr: &str, print: bool) -> Result<()> {
+    // What the running dashboard was started with beats config.toml, the same
+    // way its flags did.
+    let launch = home
+        .dashboard_info()
+        .and_then(|d| d.launch)
+        .unwrap_or_default();
+    let web = crate::config::Config::load(&home.config_path())
+        .map(|c| c.web)
+        .unwrap_or_default();
+    let hosts = if launch.allowed_hosts.is_empty() {
+        web.allowed_hosts
+    } else {
+        launch.allowed_hosts
+    };
+    let url = hosts.iter().find(|h| !auth::is_any_host(h)).map_or_else(
+        || {
+            format!(
+                "http://<this machine's name>:{}",
+                addr.rsplit_once(':').map_or("7433", |(_, p)| p)
+            )
+        },
+        |h| url_for(h, addr),
+    );
+    if launch.inline_token {
+        anyhow::ensure!(
+            !print,
+            "this dashboard was started with --token, which furmi doesn't keep, so there is \
+             no link to print: use that token at {url}/"
+        );
+        println!(
+            "This dashboard serves other machines. Open {url}/ and paste the token it was \
+             started with."
+        );
+        return Ok(());
+    }
+    let token_file = launch.token_file.or(web.token_file);
+    if print {
+        let path = token_file.context("no token file is set under [web] in config.toml")?;
+        println!("{url}/?token={}", auth::read_token_file(&path)?);
+    } else {
+        println!(
+            "This dashboard serves other machines. `{} --print` gives a link that signs you \
+             in, or open {url}/ and paste the token from {}.",
+            open_command(home).trim_end_matches(" --print"),
+            token_file
+                .as_deref()
+                .map_or_else(|| "its token file".to_string(), |p| p.display().to_string())
+        );
     }
     Ok(())
 }
@@ -575,19 +645,32 @@ fn handle<'scope, 'env>(
         )
     };
     let host_ok = host.as_deref().is_some_and(|h| hosts_ok(ctx, h));
-    let mut wrong_token = false;
     let signing_in = is_post && ctx.gated && page_path && host_ok;
+    // Whether the new session is to be remembered, and what to say if the
+    // form didn't get one. A loopback dashboard remembers every session.
+    let mut remember = false;
+    let mut refused = Why::WrongToken;
     let signed_in = signing_in && {
         let mut form = String::new();
         let _ = request.as_reader().take(4096).read_to_string(&mut form);
-        let supplied = form
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("token="))
-            .map(form_decode)
-            .unwrap_or_default();
-        let right = same_token(supplied.trim(), &ctx.token);
-        wrong_token = !right;
-        right
+        let asked = ctx.remote && form_field(&form, "remember").is_some();
+        match form_field(&form, "pair") {
+            // A device link: used up here, not when it is merely opened.
+            Some(code) => match sessions.redeem(&code, Instant::now()) {
+                Some(may_remember) => {
+                    remember = asked && may_remember;
+                    true
+                }
+                None => {
+                    refused = Why::PairGone;
+                    false
+                }
+            },
+            None => {
+                remember = asked;
+                same_token(&form_field(&form, "token").unwrap_or_default(), &ctx.token)
+            }
+        }
     };
 
     let access = if signed_in {
@@ -620,7 +703,7 @@ fn handle<'scope, 'env>(
                 reply(
                     403,
                     HTML,
-                    recovery_page(ctx, &url, &host, https, host_refusal(ctx, &host)),
+                    recovery_page(ctx, &url, host_refusal(ctx, &host)),
                 )
             } else {
                 reply(403, "text/plain", "forbidden: not an allowed host")
@@ -636,19 +719,17 @@ fn handle<'scope, 'env>(
             if had_session(cookie.as_deref()) {
                 set_cookies.push(dead_session_cookie_expiry());
             }
-            let why = if had_session(cookie.as_deref()) {
-                Why::ExpiredSession
-            } else {
-                Why::NoSession
+            let why = match query_param(&url, "pair") {
+                Some(code) => match sessions.invited(code, Instant::now()) {
+                    Some(may_remember) => Why::Pair { code, may_remember },
+                    None => Why::PairGone,
+                },
+                None if had_session(cookie.as_deref()) => Why::ExpiredSession,
+                None => Why::NoSession,
             };
-            reply(401, HTML, recovery_page(ctx, &url, &host, https, why))
+            reply(401, HTML, recovery_page(ctx, &url, why))
         } else if signing_in {
-            let _ = wrong_token;
-            reply(
-                401,
-                HTML,
-                recovery_page(ctx, &url, &host, https, Why::WrongToken),
-            )
+            reply(401, HTML, recovery_page(ctx, &url, refused))
         } else {
             reply(
                 401,
@@ -660,7 +741,12 @@ fn handle<'scope, 'env>(
         // The token in the address is traded for a session cookie, and the
         // browser sent on to the same page without it, so it never stays in
         // the history or the bar.
-        match sessions.open(Instant::now()) {
+        let opened = if remember {
+            sessions.open_kept(Instant::now())
+        } else {
+            sessions.open(Instant::now())
+        };
+        match opened {
             Ok((id, _)) => {
                 set_cookies.push(sessions.cookie(&id, https));
                 location = Some(stripped_location(&url));
@@ -669,12 +755,52 @@ fn handle<'scope, 'env>(
             Err(e) => reply(500, "text/plain", format!("{e:#}")),
         }
     } else if is_post
-        && url.split('?').next() == Some("/api/session/end")
-        && origin.as_deref().is_none_or(|o| origins_ok(ctx, o))
-        && token.as_deref().is_some_and(|t| {
-            same_token(t, &ctx.token) || page_token.is_some_and(|p| same_token(t, p))
-        })
+        && !(origin.as_deref().is_none_or(|o| origins_ok(ctx, o))
+            && token.as_deref().is_some_and(|t| {
+                same_token(t, &ctx.token) || page_token.is_some_and(|p| same_token(t, p))
+            }))
     {
+        reply(403, "text/plain", "forbidden: missing or wrong token")
+    } else if is_post && url.split('?').next() == Some("/api/session/invite") {
+        // "Add a device": a link that signs one more browser in, once.
+        if !ctx.remote {
+            json_reply(
+                409,
+                serde_json::json!({ "error":
+                    "this dashboard only serves this machine, so no other device can reach it" })
+                .to_string(),
+            )
+        } else {
+            let (from, may_remember) = match &access {
+                Access::Session { id, .. } => (Some(id.as_str()), sessions.is_kept(id)),
+                // The master token itself, which can be remembered anyway.
+                _ => (None, true),
+            };
+            let scheme = if https { "https" } else { "http" };
+            let invite = sessions
+                .invite(from, may_remember, Instant::now())
+                .and_then(|code| {
+                    let link = format!(
+                        "{scheme}://{}/?pair={code}",
+                        host.as_deref().unwrap_or_default()
+                    );
+                    let qr = qr_svg(&link)?;
+                    Ok(serde_json::json!({
+                        "url": link,
+                        "qr": qr,
+                        "minutes": INVITE_TTL.as_secs() / 60,
+                        "may_remember": may_remember,
+                    }))
+                });
+            match invite {
+                Ok(v) => json_reply(200, v.to_string()),
+                Err(e) => json_reply(
+                    500,
+                    serde_json::json!({ "error": format!("{e:#}") }).to_string(),
+                ),
+            }
+        }
+    } else if is_post && url.split('?').next() == Some("/api/session/end") {
         // "Sign out", or "sign out everywhere": the session (or all of them)
         // ends on the server, and this browser's cookie is thrown away.
         let mut body = String::new();
@@ -688,13 +814,6 @@ fn handle<'scope, 'env>(
         }
         signed_out = true;
         json_reply(200, "{\"ok\":true}".into())
-    } else if is_post
-        && !(origin.as_deref().is_none_or(|o| origins_ok(ctx, o))
-            && token.as_deref().is_some_and(|t| {
-                same_token(t, &ctx.token) || page_token.is_some_and(|p| same_token(t, p))
-            }))
-    {
-        reply(403, "text/plain", "forbidden: missing or wrong token")
     } else if let Some(kind) = (!is_post).then(|| events::kind_of(&url)).flatten() {
         // A stream holds its thread for as long as the page is open, so it
         // gets one of its own instead of a worker.
