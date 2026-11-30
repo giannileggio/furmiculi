@@ -27,6 +27,13 @@ Command line
   or the previous runner's, along with that one's last pass and error.
   `--json` no longer gives a pid when no runner is running.
 
+Agents and tasks
+
+- A preset whose `headless` argv has no `{prompt}` (nor a `{prompt_file}`) is
+  refused: the task used to run the agent with no prompt at all, exit 0 and
+  archive `done` having changed nothing. `furmi doctor` and `furmi validate`
+  both report it, naming the preset and the line. `interactive` may take none.
+
 ## 0.10.0
 
 Dashboard
