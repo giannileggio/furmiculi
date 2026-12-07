@@ -6,7 +6,16 @@ lists what changed between them.
 
 ## Unreleased
 
+## 0.12.0
+
+Tasks
+
 - `on_finish: pr` uses what the agent wrote in `.furmi-pr.md` (in its working folder) as the pull request description, in place of the task's prompt. furmi removes the file before committing, so it never lands in the repo. Without the file, or if it is blank, the PR body is the prompt, as before.
+
+Maintenance
+
+- The `furmi-tasks` skill now documents `template show` and `template delete`, and that a prompt passed with `--template` replaces the template's.
+- Dependencies: croner 5, cargo-deny-action 2.1.5, CodeQL action 4.39.5 and three minor/patch crate updates.
 
 ## 0.11.0
 
