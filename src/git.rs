@@ -486,12 +486,27 @@ pub fn on_finish_guarded(
     on_finish(action, dir, id, prompt)
 }
 
+/// The file an agent can leave in its working folder to say what the pull
+/// request should read. `on_finish` takes it before committing, so it never
+/// lands in the repo.
+pub const PR_BODY_FILE: &str = ".furmi-pr.md";
+
+/// Reads and removes [`PR_BODY_FILE`]. `None` when there is none or it is blank.
+fn take_pr_body(dir: &Path) -> Option<String> {
+    let path = dir.join(PR_BODY_FILE);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// Runs the task's `on_finish` step in `dir`.
 pub fn on_finish(action: OnFinish, dir: &Path, id: &str, prompt: &str) -> Result<()> {
     if action == OnFinish::None {
         return Ok(());
     }
     let message = commit_message(id, prompt);
+    let pr_body = take_pr_body(dir);
     let committed = commit_all(dir, &message)?;
     if action == OnFinish::Commit {
         return Ok(());
@@ -531,7 +546,13 @@ pub fn on_finish(action: OnFinish, dir: &Path, id: &str, prompt: &str) -> Result
         if pr_covers_head(dir)? {
             return Ok(());
         }
-        let (title, body) = message.split_once("\n\n").unwrap_or((&message, ""));
+        let (title, prompt_body) = message.split_once("\n\n").unwrap_or((&message, ""));
+        // What the agent wrote for the PR, else the prompt it was given.
+        let body = match &pr_body {
+            Some(text) => format!("{text}\n\nfurmi task: {id}"),
+            None => prompt_body.to_string(),
+        };
+        let body = body.as_str();
         run(
             "gh",
             dir,
@@ -922,6 +943,23 @@ mod tests {
         let log = git(p, &["log", "-1", "--format=%B"]).unwrap();
         assert!(log.starts_with("Add a file\n\nAdd a file\n\nWith details."));
         assert!(log.contains("furmi task: t"));
+    }
+
+    #[test]
+    fn the_pr_body_file_is_taken_and_never_committed() {
+        let repo = repo();
+        let p = repo.path();
+        assert_eq!(take_pr_body(p), None);
+        std::fs::write(p.join(PR_BODY_FILE), "  \n").unwrap();
+        assert_eq!(take_pr_body(p), None, "a blank file says nothing");
+        assert!(!p.join(PR_BODY_FILE).exists());
+
+        std::fs::write(p.join("new.txt"), "hi").unwrap();
+        std::fs::write(p.join(PR_BODY_FILE), "What changed.\n").unwrap();
+        on_finish(OnFinish::Commit, p, "t", "Add a file").unwrap();
+        let files = git(p, &["show", "--name-only", "--format=", "HEAD"]).unwrap();
+        assert_eq!(files.trim(), "new.txt");
+        assert!(!p.join(PR_BODY_FILE).exists());
     }
 
     #[test]

@@ -6,6 +6,8 @@ lists what changed between them.
 
 ## Unreleased
 
+- `on_finish: pr` uses what the agent wrote in `.furmi-pr.md` (in its working folder) as the pull request description, in place of the task's prompt. furmi removes the file before committing, so it never lands in the repo. Without the file, or if it is blank, the PR body is the prompt, as before.
+
 ## 0.11.0
 
 **Before you upgrade:** a config with a `[agents.*]` preset whose `headless`
