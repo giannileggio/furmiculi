@@ -69,7 +69,7 @@ Add a regression test.
 | `agent`        | no       | chosen at `furmi init` | Name of an agent in `config.toml` `[agents.*]`. |
 | `model`        | no       | the agent's own   | Model id, in the form that agent's CLI expects. |
 | `mode`         | no       | `headless`        | `headless`: non-interactive, exit code decides the outcome. `interactive`: a live session that finishes with `furmi done` / `furmi fail`. |
-| `on_finish`    | no       | `none`            | `none` \| `commit` \| `push` \| `pr` |
+| `on_finish`    | no       | `none`            | `none` \| `commit` \| `push` \| `pr`. For `pr`, the pull request reads the file `.furmi-pr.md` if the agent left one in its working folder (furmi removes it before committing); otherwise it reads the prompt. |
 | `retries`      | no       | `1`               | Extra attempts after a failure. |
 | `retry_delay`  | no       | `5m`              | Wait between attempts (`30s`, `5m`, `1h`...). |
 | `timeout`      | no       | `2h`              | Per attempt. |
