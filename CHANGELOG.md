@@ -6,6 +6,10 @@ lists what changed between them.
 
 ## Unreleased
 
+Runner
+
+- A reply pi cut off at the model's output limit (`stopReason: "length"`) now fails its attempt instead of archiving as done. pi exits 0 on it, so the event stream is the only sign the answer was truncated; a later turn that finishes still counts as success.
+
 ## 0.12.0
 
 Tasks
