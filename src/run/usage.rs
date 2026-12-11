@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 ///   `--output-format json`);
 /// - an event stream, one JSON object per line, where each finished assistant
 ///   message reports its own usage (pi's `--mode json`). Those are summed, and
-///   an error/aborted stop reason is picked up as well: that mode exits 0 even
-///   when the run failed.
+///   an error/aborted stop reason — or one cut off at the output limit — is
+///   picked up as well: that mode exits 0 even when the run failed.
 ///
 /// Any other agent (plain text, or nothing printed yet) reports nothing.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -200,6 +200,12 @@ fn pi_error(message: &serde_json::Value) -> Option<String> {
     let stop = message
         .get("stopReason")
         .and_then(serde_json::Value::as_str)?;
+    // `length` is not pi admitting a fault: it means the reply hit the model's
+    // output limit and was cut off, and pi exits 0 with it like any other
+    // stop. A reply that ends mid-sentence did not finish the work.
+    if stop == "length" {
+        return Some("the agent's reply was cut off at the output limit".to_string());
+    }
     if !matches!(stop, "error" | "aborted") {
         return None;
     }
@@ -401,6 +407,35 @@ mod tests {
             Some("the agent reported error: model is not available")
         );
         assert_eq!(recorded_exit(Exit::Code(0), &stream), Exit::Code(1));
+    }
+    #[test]
+    fn a_reply_cut_off_at_the_output_limit_fails_the_attempt() {
+        // Hitting the output limit is not a fault pi reports: the run exits 0
+        // with `stopReason: "length"`, so without this the truncated reply
+        // would be filed as a finished one.
+        let cut_off = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"length","usage":{"input":40,"output":40}}}"#;
+        let stream = Stream::parse(cut_off.as_bytes());
+        assert_eq!(
+            stream.error.as_deref(),
+            Some("the agent's reply was cut off at the output limit")
+        );
+        assert_eq!(recorded_exit(Exit::Code(0), &stream), Exit::Code(1));
+        // The truncated turn still reports what it spent.
+        assert_eq!(stream.usage.unwrap().tokens_out, Some(40));
+    }
+    #[test]
+    fn a_cut_off_reply_a_later_turn_finished_still_succeeds() {
+        // Only the final message decides: a run whose last reply finished is
+        // not a truncated one, whatever an earlier turn did.
+        let recovered = [
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"length","usage":{"input":10,"output":40}}}"#,
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","usage":{"input":20,"output":5}}}"#,
+        ]
+        .join("\n");
+        let stream = Stream::parse(recovered.as_bytes());
+        assert_eq!(stream.error, None);
+        assert_eq!(recorded_exit(Exit::Code(0), &stream), Exit::Code(0));
+        assert_eq!(stream.usage.unwrap().tokens_out, Some(45));
     }
     #[test]
     fn no_usage_for_non_json_or_usage_less_output() {

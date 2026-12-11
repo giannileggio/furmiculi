@@ -696,6 +696,29 @@ fn a_retried_provider_error_archives_as_done() {
     assert_eq!(env.field("retried", "exit_code").as_deref(), Some("0"));
 }
 
+/// pi exits 0 when a reply stops at the output limit, so the truncated answer
+/// would otherwise archive as a finished run.
+#[test]
+fn a_reply_cut_off_at_the_output_limit_archives_as_failed() {
+    let env = Env::new("");
+    let stream = [
+        r#"{"type":"message_end","message":{"role":"assistant","stopReason":"length"}}"#,
+        r#"{"type":"agent_settled","aborted":false}"#,
+    ]
+    .iter()
+    .map(|line| format!("'{line}'"))
+    .collect::<Vec<_>>()
+    .join(" ");
+    env.add(
+        "truncated",
+        &format!("printf '%s\\n' {stream}"),
+        &["--retries", "0"],
+    );
+
+    assert_eq!(env.run_until_archived("truncated"), "failed");
+    assert_eq!(env.field("truncated", "exit_code").as_deref(), Some("1"));
+}
+
 #[test]
 fn losing_the_tmux_server_requeues_without_using_a_retry() {
     let env = Env::new("");

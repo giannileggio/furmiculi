@@ -472,9 +472,10 @@ estimate, not what you pay. Two shapes are understood:
   prints at the end of a run;
 - an event stream, one JSON object per line, whose finished assistant
   messages each report their own usage — what `pi --mode json` prints. Those
-  turns are summed into one total, and an `error`/`aborted` stop reason in
-  there counts as a failed run: that mode exits 0 either way, so the stream
-  is the only place a failure is reported.
+  turns are summed into one total, and an `error`/`aborted` stop reason there
+  counts as a failed run, as does a reply cut off at the model's output limit
+  (`length`): that mode exits 0 either way, so the stream is the only place a
+  failure is reported.
 
 The `claude` and `pi` presets ask for those flags. Other agents report
 nothing unless their own headless flags produce one of the two shapes, and a
