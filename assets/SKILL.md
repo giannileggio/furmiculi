@@ -182,9 +182,10 @@ previous task from the same schedule is still queued or running; add
 - A **template** is a task kept to start new ones from. `{furmi} template ls`
   lists them; `{furmi} add --template <id> --repo ~/Projects/myapp` creates a
   task from one. When the user asks for work a template already covers, use it
-  instead of writing the prompt again; a prompt you pass replaces the
-  template's, so read it with `{furmi} template show <id>` and pass it back
-  with what is specific to this request. `{furmi} template save <task-id>`
+  instead of writing the prompt again; a prompt passed with `--prompt` replaces
+  the template's (stdin is ignored with `--template`), so read it with
+  `{furmi} template show <id>` and pass it back with what is specific to this
+  request. `{furmi} template save <task-id>`
   turns an existing task into a template, and `{furmi} template delete <id>`
   removes one (tasks made from it stay). Create and change templates only when
   the user asks: the CLI has no `template add`, so write
