@@ -13,8 +13,10 @@ const CONFIG_TEMPLATE: &str = r#"# furmiculi configuration.
 # Every value below is the built-in default; delete what you don't change.
 
 [runner]
-max_parallel = 3            # tasks running at once, overall
-max_parallel_per_repo = 1   # tasks running at once in the same repo
+max_parallel = 3            # agent tasks running at once, overall
+max_parallel_per_repo = 1   # agent tasks running at once in the same repo
+max_parallel_commands = 3           # command tasks (`run:`) at once, overall:
+max_parallel_commands_per_repo = 3  # their own slots, so a script never waits for an agent
 tmux_session = "furmi"      # one session, one window per task
 poll_interval = "30s"       # how often `furmi run` rescans the folders
 # strip_env = ["GITHUB_TOKEN"]   # variables tasks don't inherit (furmi's own
@@ -391,8 +393,16 @@ pub struct Web {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Runner {
+    /// Agent tasks running at once, overall.
     pub max_parallel: usize,
+    /// Agent tasks running at once in the same repo.
     pub max_parallel_per_repo: usize,
+    /// Command tasks (`run:`) running at once, overall. They have slots of
+    /// their own: a command is a script, not an agent, and should not wait
+    /// for an hour-long agent run to finish first.
+    pub max_parallel_commands: usize,
+    /// Command tasks running at once in the same repo.
+    pub max_parallel_commands_per_repo: usize,
     pub tmux_session: String,
     #[serde(with = "crate::duration::serde_duration")]
     pub poll_interval: Duration,
@@ -449,6 +459,8 @@ impl Default for Runner {
         Self {
             max_parallel: 3,
             max_parallel_per_repo: 1,
+            max_parallel_commands: 3,
+            max_parallel_commands_per_repo: 3,
             tmux_session: "furmi".into(),
             poll_interval: Duration::from_secs(30),
             strip_env: Vec::new(),
@@ -1031,6 +1043,13 @@ impl Config {
         if self.runner.max_parallel == 0 || self.runner.max_parallel_per_repo == 0 {
             bail!("runner.max_parallel and runner.max_parallel_per_repo must be at least 1");
         }
+        if self.runner.max_parallel_commands == 0 || self.runner.max_parallel_commands_per_repo == 0
+        {
+            bail!(
+                "runner.max_parallel_commands and runner.max_parallel_commands_per_repo \
+                 must be at least 1"
+            );
+        }
         if self.housekeeping.keep_attempts == 0 {
             bail!("housekeeping.keep_attempts must be at least 1");
         }
@@ -1071,7 +1090,7 @@ mod tests {
         ];
         let out = super::with_table_keys(&super::default_config_toml(None), "runner", &keys);
         assert!(out.contains("max_parallel = 5   "));
-        assert!(out.contains("# tasks running at once, overall"));
+        assert!(out.contains("# agent tasks running at once, overall"));
         let c = super::Config::parse(&out).unwrap();
         assert_eq!(
             (c.runner.max_parallel, c.runner.max_parallel_per_repo),
@@ -1143,6 +1162,20 @@ mod tests {
                 Some("codex")
             );
         }
+    }
+
+    #[test]
+    fn command_limits_default_apart_from_the_agent_limits_and_cannot_be_zero() {
+        let c = Config::default();
+        assert_eq!(c.runner.max_parallel_commands, 3);
+        assert_eq!(c.runner.max_parallel_commands_per_repo, 3);
+        let err = Config::parse("[runner]\nmax_parallel_commands = 0\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("max_parallel_commands"), "{err}");
+        // Raising the agent limit leaves the command limits alone.
+        let c = Config::parse("[runner]\nmax_parallel = 8\n").unwrap();
+        assert_eq!(c.runner.max_parallel_commands, 3);
     }
 
     #[test]

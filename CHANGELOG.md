@@ -6,6 +6,10 @@ lists what changed between them.
 
 ## Unreleased
 
+Runner
+
+- Command tasks (`run:`) have their own parallel limits, `runner.max_parallel_commands` and `runner.max_parallel_commands_per_repo` (both 3 by default). Before, they shared `max_parallel` with agent runs, so a script that takes a second could wait an hour behind agents (a daily deploy trigger sat pending for that reason). A full agent pool no longer holds back commands, and the other way round. Existing configs need no change; the dashboard's limits form still sets the agent limits.
+
 ## 0.12.0
 
 Tasks

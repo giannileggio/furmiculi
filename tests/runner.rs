@@ -1881,6 +1881,33 @@ fn a_higher_priority_starts_first() {
 }
 
 #[test]
+fn a_command_task_starts_when_every_agent_slot_is_taken() {
+    // One agent slot, taken. A command has slots of its own, so it still starts.
+    let env = Env::new("max_parallel = 1\nmax_parallel_per_repo = 1");
+    env.add("agent-a", "sleep 30", &[]);
+    env.add("agent-b", "sleep 30", &[]);
+    add_command(&env, "script", "sleep 30", &[]);
+    env.tick();
+    assert_eq!(env.field("agent-a", "status").as_deref(), Some("running"));
+    assert_eq!(env.field("agent-b", "status").as_deref(), Some("pending"));
+    assert_eq!(env.field("script", "status").as_deref(), Some("running"));
+}
+
+#[test]
+fn command_tasks_respect_their_own_limit_and_do_not_use_the_agent_slots() {
+    let env =
+        Env::new("max_parallel = 1\nmax_parallel_commands = 1\nmax_parallel_commands_per_repo = 1");
+    add_command(&env, "first", "sleep 30", &["--worktree"]);
+    add_command(&env, "second", "sleep 30", &["--worktree"]);
+    // The agent slot is free: commands never took it.
+    env.add("agent", "sleep 30", &[]);
+    env.tick();
+    assert_eq!(env.field("first", "status").as_deref(), Some("running"));
+    assert_eq!(env.field("second", "status").as_deref(), Some("pending"));
+    assert_eq!(env.field("agent", "status").as_deref(), Some("running"));
+}
+
+#[test]
 fn a_setup_command_prepares_the_worktree_once_and_its_failure_fails_the_task() {
     let env = Env::new("");
     std::fs::write(env.repo.path().join(".env"), "KEY=1").unwrap();
