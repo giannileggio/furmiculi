@@ -222,8 +222,11 @@ session ends with a plain `furmi done`, run by you or by the agent.
 
 `furmi run` starts each task in a window of the `furmi` tmux session, inside
 `~/.furmiculi/worktrees/<id>` (a git worktree on the task's branch) unless
-`worktree: false`. It respects `max_parallel` and `max_parallel_per_repo`
-(counted per repository, however its path is spelled) and never runs two
+`worktree: false`. It respects `max_parallel` and `max_parallel_per_repo` for
+agent tasks and `max_parallel_commands` and `max_parallel_commands_per_repo` for
+command tasks (`run:`), which have slots of their own so a script never waits
+for an hour-long agent run (all counted per repository, however its path is
+spelled), and never runs two
 `worktree: false` tasks in the same checkout at once. It retries failures
 after `retry_delay`, kills attempts that exceed `timeout` (the attempt itself
 does that at the deadline, so one left behind by a runner that died still

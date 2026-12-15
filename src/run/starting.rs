@@ -24,20 +24,31 @@ pub(super) fn start_pending(
     config: &Config,
     now: DateTime<FixedOffset>,
 ) -> Result<()> {
+    // Agent tasks and command tasks (`run:`) are counted apart, against their own
+    // limits: a script that takes a second should not wait for an agent that
+    // takes an hour.
     let mut per_repo: HashMap<PathBuf, usize> = HashMap::new();
+    let mut per_repo_commands: HashMap<PathBuf, usize> = HashMap::new();
     // Repos where a `worktree: false` task is running: a second one there
     // would have its branch switched and its work committed under the first.
     let mut in_place: HashSet<PathBuf> = HashSet::new();
     let running = load_tasks(home, Status::Running)?;
+    let mut total = 0;
+    let mut total_commands = 0;
     for (_, t) in &running {
         let eff = t.spec.resolve(&config.defaults);
         let key = workspace_key(home, &eff.repo);
-        *per_repo.entry(key.clone()).or_default() += 1;
+        if eff.run.is_some() {
+            total_commands += 1;
+            *per_repo_commands.entry(key.clone()).or_default() += 1;
+        } else {
+            total += 1;
+            *per_repo.entry(key.clone()).or_default() += 1;
+        }
         if !eff.worktree {
             in_place.insert(key);
         }
     }
-    let mut total = running.len();
 
     let mut pending: Vec<_> = load_tasks(home, Status::Pending)?
         .into_iter()
@@ -53,16 +64,36 @@ pub(super) fn start_pending(
     });
 
     for (path, task) in pending {
-        if total >= config.runner.max_parallel {
-            break;
+        let eff = task.spec.resolve(&config.defaults);
+        let is_command = eff.run.is_some();
+        // A full pool holds back only its own kind of task: the loop goes on,
+        // so a command can still start when every agent slot is taken.
+        let (used, max, per_repo_max) = if is_command {
+            (
+                total_commands,
+                config.runner.max_parallel_commands,
+                config.runner.max_parallel_commands_per_repo,
+            )
+        } else {
+            (
+                total,
+                config.runner.max_parallel,
+                config.runner.max_parallel_per_repo,
+            )
+        };
+        if used >= max {
+            continue;
         }
         if super::blocked_by(home, &task).is_some() {
             continue;
         }
-        let eff = task.spec.resolve(&config.defaults);
         let key = workspace_key(home, &eff.repo);
-        let in_repo = per_repo.entry(key.clone()).or_default();
-        if *in_repo >= config.runner.max_parallel_per_repo {
+        let in_repo = if is_command {
+            per_repo_commands.entry(key.clone()).or_default()
+        } else {
+            per_repo.entry(key.clone()).or_default()
+        };
+        if *in_repo >= per_repo_max {
             continue;
         }
         if !eff.worktree && in_place.contains(&key) {
@@ -75,7 +106,11 @@ pub(super) fn start_pending(
         }
         match start(home, config, &path, task, now) {
             Ok(true) => {
-                total += 1;
+                if is_command {
+                    total_commands += 1;
+                } else {
+                    total += 1;
+                }
                 *in_repo += 1;
                 if !eff.worktree {
                     in_place.insert(key);
