@@ -155,18 +155,21 @@ For "every night", "each Monday" and the like, create a schedule with
 `--prompt` or the prompt on stdin) plus a required `--cron`, a 5-field
 expression in local time, and `--allow-overlap`; the tasks it queues copy its
 title, so pass one. A schedule has no `--created-by`, `--at`, `--in`,
-`--scratch`, `--draft` or `--template`: each firing sets `created_at` and
-`created_by: schedule:<id>` on the task it creates. The prompt is
+`--scratch`, `--draft`, `--template`, `--base`, `--setup`, `--after` or
+`--priority`: each firing sets `created_at` and `created_by: schedule:<id>` on
+the task it creates. The prompt is
 written as in step 2. `--run <command>` works here too, in place of the prompt.
 
 ```sh
-furmi schedule add --repo ~/Projects/myapp --cron "0 6 * * 1" --on-finish pr <<'EOF'
+furmi schedule add --repo ~/Projects/myapp --cron "0 6 * * 1" --on-finish pr \
+  --title "Update dependencies" <<'EOF'
 Update dependencies to their latest compatible versions...
 EOF
 ```
 
-It validates like `furmi validate`, refuses an id that is taken, and prints the
-path of the new file. The schedule first fires at the next matching time after
+It validates like `furmi validate`, refuses an id that is taken, and prints
+the path of the new file (a person at a terminal sees a short summary instead).
+The schedule first fires at the next matching time after
 the runner sees it (`furmi run` or `furmi start`). A firing is skipped while the
 previous task from the same schedule is still queued or running; add
 `--allow-overlap` only if the user wants runs to pile up. Don't write files in
@@ -196,18 +199,20 @@ previous task from the same schedule is still queued or running; add
 - Check the current state with `furmi ls` (or read the file) first.
 - **Pending and draft tasks**: edit the file and run
   `furmi validate <file>`. For a schedule use `furmi schedule edit <id>` with
-  just the options to change (`--cron`, `--prompt`, `--run`, ...), `furmi schedule pause <id>`,
-  `resume <id>`, `delete <id>` and `run <id>` (one run now, outside its slot);
-  `furmi schedule ls` lists them.
+  just the options to change (`--cron`, `--prompt`, `--run`, ...),
+  `furmi schedule pause <id>`, `furmi schedule resume <id>`,
+  `furmi schedule delete <id>` and `furmi schedule run <id>` (one run now,
+  outside its slot); `furmi schedule ls` lists them.
 - Reword a task's one-line title with `furmi title <id> "<text>"`: it works
-  on waiting and finished tasks alike (an empty text takes it away), unlike
-  the dashboard's edit form, which only opens a task that hasn't started.
+  on waiting and finished tasks alike, not a running one (an empty text takes
+  it away), unlike the dashboard's edit form, which only opens a task that
+  hasn't started.
 - Change a status only with these commands, and confirm with the user first:
   `furmi cancel <id>` (draft, pending or running; a draft is deleted),
   `furmi retry <id>` (failed,
   cancelled or needs_review: requeues it), `furmi done <id>` (running,
   needs_review or failed: runs `on_finish`, e.g. opens the PR) and
-  `furmi fail <id> -r "<why>"` (running or needs_review). The `error:` field
+  `furmi fail <id> -r "<why>"` (running or needs_review). The `error` field
   says why a task failed; `furmi logs <id>` prints its output.
 - Never edit fields furmi writes (`status`, `attempts`, `started_at`,
   `finished_at`, `exit_code`, `tmux_window`, `error`, `interruptions`,
@@ -227,7 +232,9 @@ it will start, and what happens when it finishes (e.g. "opens a PR on
 paused, and under the day's tokens when `[runner] daily_token_budget` is set;
 `furmi status` says where it stands, so check it before promising a start
 time. If the runner is down, say that `furmi start` starts it and serves the
-dashboard (`furmi start -d` leaves both running after the shell closes, and
-`furmi service systemd`, or `launchd` on macOS, prints units that keep them up
-across reboots), that `furmi pause` holds the queue and `furmi resume` lets
-it go again, and that `furmi doctor` says what's missing when it won't run.
+dashboard (`furmi start -d` leaves both running after the shell closes,
+`furmi web` serves the dashboard alone, `furmi stop` stops both with work
+already underway still going, and `furmi service systemd`, or `launchd` on
+macOS, prints units that keep them up across reboots), that `furmi pause`
+holds the queue and `furmi resume` lets it go again, and that `furmi doctor`
+says what's missing when it won't run.
