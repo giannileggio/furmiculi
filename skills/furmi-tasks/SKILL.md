@@ -106,8 +106,8 @@ fall back to `[defaults]`):
 | Option | Meaning |
 |--------|---------|
 | `--repo <path>` | The project to run in. Defaults to the git repo you're in. |
-| `--scratch` | No project: run in a new empty folder of its own (`~/.furmiculi/scratch/<id>`, kept until `furmi clean`), for research or drafts. Nothing is committed. Not with `--repo`, `--branch`, `--worktree`, `--no-worktree` or `--on-finish`. |
-| `--id <id>` | File name and id: `a-z`, `0-9`, `-`, starting with a letter or digit. Default: derived from the title, else the prompt's first line. Pass a short descriptive one. |
+| `--scratch` | No project: run in a new empty folder of its own (`~/.furmiculi/scratch/<id>`, kept until `furmi clean`, which only removes a done task's), for research or drafts. Nothing is committed. Not with `--repo`, `--branch`, `--worktree`, `--no-worktree` or `--on-finish`. |
+| `--id <id>` | File name and id: 1-64 chars of `a-z`, `0-9`, `-`, starting with a letter or digit. Default: derived from the title, else the prompt's first line. Pass a short descriptive one. |
 | `--title <text>` | One short line saying what the task is doing, shown in `furmi ls` and the dashboard. Always pass it. |
 | `--branch <name>` | Default `furmi/<id>` for a task in a worktree. |
 | `--worktree`, `--no-worktree` | Run in a dedicated git worktree, or directly in the repo checkout. The second only when the user asks: the agent edits the checkout they may be working in, and `on_finish` commits everything there. |
@@ -149,29 +149,29 @@ don't choose either for a command, so by default nothing is committed.
 ## 4. Recurring work: schedules
 
 For "every night", "each Monday" and the like, create a schedule with
-`furmi schedule add`. It takes the same options as `furmi add` (`--repo`,
+`furmi schedule add`. It takes most of the task options (`--repo`,
 `--title`, `--branch`, `--worktree`, `--no-worktree`, `--agent`, `--model`,
 `--mode`, `--on-finish`, `--retries`, `--retry-delay`, `--timeout`, `--id`,
 `--prompt` or the prompt on stdin) plus a required `--cron`, a 5-field
 expression in local time, and `--allow-overlap`; the tasks it queues copy its
-title, so pass one. A schedule has no `--created-by`, `--at`, `--in`,
-`--scratch`, `--draft`, `--template`, `--base`, `--setup`, `--after` or
-`--priority`: each firing sets `created_at` and `created_by: schedule:<id>` on
-the task it creates. The prompt is
-written as in step 2. `--run <command>` works here too, in place of the prompt.
+title, so pass one. A schedule has no `--created-by`, `--at`, `--in`, `--base`,
+`--setup`, `--after`, `--priority`, `--scratch`, `--draft` or `--template`:
+each firing sets `created_at` and `created_by: schedule:<id>` on the task it
+creates. The prompt is written as in step 2. `--run <command>` works here too,
+in place of the prompt.
 
 ```sh
-furmi schedule add --repo ~/Projects/myapp --cron "0 6 * * 1" --on-finish pr \
-  --title "Update dependencies" <<'EOF'
+furmi schedule add --repo ~/Projects/myapp --cron "0 6 * * 1" \
+  --title "Update dependencies" --on-finish pr <<'EOF'
 Update dependencies to their latest compatible versions...
 EOF
 ```
 
-It validates like `furmi validate`, refuses an id that is taken, and prints
-the path of the new file (a person at a terminal sees a short summary instead).
-The schedule first fires at the next matching time after
-the runner sees it (`furmi run` or `furmi start`). A firing is skipped while the
-previous task from the same schedule is still queued or running; add
+It validates like `furmi validate`, refuses a schedule id another schedule
+already uses, and prints the path of the new file (a person at a terminal sees
+a short summary instead). The schedule first fires at the next matching time
+after the runner sees it (`furmi run` or `furmi start`). A firing is skipped
+while the previous task from the same schedule is still queued or running; add
 `--allow-overlap` only if the user wants runs to pile up. Don't write files in
 `~/.furmiculi/schedules/` by hand.
 
@@ -219,7 +219,7 @@ previous task from the same schedule is still queued or running; add
   `auto_requeues`, `created_at`, `remote`, `tokens_in`, `tokens_out`, `pr_url`,
   `model_used`, and a schedule's `last_enqueued_at`), and never delete task
   files.
-- Don't edit `running` tasks, or anything in `~/.furmiculi/archive/`, `logs/` or
+- Don't edit `running` tasks, or anything in `~/.furmiculi/archive/`, `logs/`,
   `worktrees/` or `scratch/`.
 
 ## 7. Report back
@@ -233,8 +233,8 @@ paused, and under the day's tokens when `[runner] daily_token_budget` is set;
 `furmi status` says where it stands, so check it before promising a start
 time. If the runner is down, say that `furmi start` starts it and serves the
 dashboard (`furmi start -d` leaves both running after the shell closes,
-`furmi web` serves the dashboard alone, `furmi stop` stops both with work
-already underway still going, and `furmi service systemd`, or `launchd` on
-macOS, prints units that keep them up across reboots), that `furmi pause`
-holds the queue and `furmi resume` lets it go again, and that `furmi doctor`
-says what's missing when it won't run.
+`furmi web` serves the dashboard alone, `furmi stop` stops them again
+without disturbing tasks already running, and `furmi service systemd`, or
+`launchd` on macOS, prints units that keep them up across reboots), that
+`furmi pause` holds the queue and `furmi resume` lets it go again, and that
+`furmi doctor` says what's missing when it won't run.
