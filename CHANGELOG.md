@@ -10,6 +10,10 @@ Runner
 
 - A reply pi cut off at the model's output limit (`stopReason: "length"`) now fails its attempt instead of archiving as done. pi exits 0 on it, so the event stream is the only sign the answer was truncated; a later turn that finishes still counts as success.
 
+Dashboard
+
+- The project list groups tasks that ran in a git worktree under the worktree's main repo, and leaves out projects whose folder no longer exists unless a draft, waiting or running task still points there. Before, every worktree a task was queued in was a project of its own, for good. The finished tasks are still under All projects.
+
 ## 0.13.0
 
 Runner
