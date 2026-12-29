@@ -61,6 +61,38 @@ test("a failed task says why, and Try again reruns it in the same workspace", as
   await expect(row(page, "needs-file").locator(".why")).toHaveCount(0);
 });
 
+test("Try again shows it was clicked, and can't be sent twice", async ({ page, forge }) => {
+  forge.add("fails", "exit 3");
+  await openDashboard(page, forge);
+  await tab(page, "archive").click();
+  await expect(row(page, "fails").locator(".badge")).toHaveText("Failed");
+
+  // Hold the answer, so what the page shows meanwhile can be looked at.
+  let sent = 0;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/tasks/fails/retry", async (route) => {
+    sent++;
+    await held;
+    await route.continue();
+  });
+  await row(page, "fails").getByRole("button", { name: "Try again" }).click();
+  const waiting = row(page, "fails").getByRole("button", { name: "Trying again…" });
+  await expect(waiting).toBeDisabled();
+
+  // Another task changes the state: the redraw keeps the button as it is.
+  forge.add("other", "true");
+  await expect(row(page, "other").locator(".badge")).toHaveText("Done");
+  await expect(waiting).toBeDisabled();
+  await waiting.click({ force: true });
+
+  answer();
+  await expect(page.locator("#toast")).toHaveText("fails is waiting again");
+  // It runs and fails once more, and the button is back.
+  await expect(row(page, "fails").getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(sent).toBe(1);
+});
+
 test("a running task can be marked done or failed from its row, and dropped before it starts", async ({ page, forge }) => {
   forge.add("finish-me", "sleep 300");
   forge.add("quit-me", "sleep 300");

@@ -1753,6 +1753,7 @@ function draw(state) {
     : document.querySelectorAll(`#panel-${tab} tbody tr[data-kind]`).length;
   document.getElementById("toolbar-count").textContent = query ? `${left} of ${total}` : "";
   tickElapsed();
+  markBusy();
   syncUrl();
 }
 
@@ -2484,7 +2485,26 @@ async function postAction(id, action, body, kind = "task") {
   }
 }
 
+// Tasks with an action underway, and which: from the click until the lists
+// show what came of it. Their buttons wait, so a second click can't send the
+// action again and get an error for a task that already moved on.
+const busy = new Map();
+const BUSY_LABELS = { queue: "Queuing…", done: "Marking done…", fail: "Marking failed…", cancel: "Dropping…", retry: "Trying again…" };
+
+// Applied to the page rather than built into the rows: a push can redraw them
+// at any moment, and the open task's view has the same buttons.
+function markBusy() {
+  if (busy.size === 0) return;
+  for (const b of document.querySelectorAll("button[data-id][data-action]")) {
+    const doing = busy.get(b.dataset.id);
+    if (!doing || !BUSY_LABELS[b.dataset.action]) continue;
+    b.disabled = true;
+    if (b.dataset.action === doing) b.textContent = BUSY_LABELS[doing];
+  }
+}
+
 async function runAction(id, action) {
+  if (busy.has(id)) return;
   let body;
   const row = taskRow(id);
   let undoable = false;
@@ -2519,8 +2539,11 @@ async function runAction(id, action) {
     }
   }
 
+  busy.set(id, action);
+  markBusy();
   const error = await postAction(id, action, body);
   if (error) toast(error);
+  else if (action === "retry") toast(`${id} is waiting again`, true);
   else if (undoable) {
     toast(`Dropped ${id}`, true, {
       label: "Undo",
@@ -2532,6 +2555,8 @@ async function runAction(id, action) {
     });
   }
   await refresh();
+  busy.delete(id);
+  if (lastState) draw(lastState); // the buttons, as they are without the wait
   // Done, failed, retried: the view stays open, showing what it became.
   if (taskShown === id) showTask(id);
 }
@@ -2806,6 +2831,7 @@ function renderTaskView(t) {
     `<dl>${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join("")}</dl>` +
     tailBlock(t) + changesBlock(t) +
     `<div class="acts">${actionButtons(t)}${copyButtons(t)}</div>`;
+  markBusy();
 }
 
 // The end of what a task that didn't work out printed: usually the reason is
