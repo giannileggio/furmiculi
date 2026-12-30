@@ -19,3 +19,6 @@ install-path = "CARGO_HOME"
 install-updater = true
 # Whether to enable GitHub Attestations
 github-attestations = true
+# release.yml is hand-pinned (commit SHAs, checked installers), so don't fail
+# the plan job because it differs from what dist would generate.
+allow-dirty = ["ci"]
