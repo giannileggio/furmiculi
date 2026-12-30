@@ -21,6 +21,28 @@ function finish(forge: Forge, id: string, finishedAt: string) {
 }
 
 test.describe("with the runner off", () => {
+  test("a long archive shows the latest 500 and counts all of them", async ({ page, forge }) => {
+    // Older than all the rest, and waiting for a person: sent all the same.
+    fs.writeFileSync(
+      path.join(forge.home, "archive", "look.md"),
+      `---\nid: look\nrepo: ${forge.repo}\nstatus: needs_review\nfinished_at: 2025-01-01T00:00:00Z\n---\n\ntrue\n`,
+    );
+    for (let i = 0; i < 502; i++) {
+      fs.writeFileSync(
+        path.join(forge.home, "archive", `old-${i}.md`),
+        `---\nid: old-${i}\nrepo: ${forge.repo}\nstatus: done\nfinished_at: 2026-01-01T00:00:00Z\n---\n\ntrue\n`,
+      );
+    }
+    await openDashboard(page, forge);
+
+    await expect(view(page, "finished").locator(".count")).toHaveText("503");
+    await tab(page, "archive").click();
+    await expect(page.locator("#panel-archive")).toContainText("latest 501 of 503");
+    await expect(page.locator("#panel-archive tbody tr")).toHaveCount(501);
+    // Only what is newer than the last of the newest 500 counts as newly ended.
+    expect(await page.evaluate("endedFloor")).toBe(Date.parse("2026-01-01T00:00:00Z"));
+  });
+
   test("worktrees count under their main repo, and gone folders are not projects", async ({ page, forge }) => {
     const root = path.dirname(forge.repo);
     const worktree = path.join(root, "side-worktree");
