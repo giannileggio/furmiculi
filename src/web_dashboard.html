@@ -1706,10 +1706,10 @@ function draw(state) {
   const taskRows = (list) => sorted(list
     .filter(inWindow)
     .filter(r => !filter || r.status === filter)
-    .filter(r => !project || r.repo === project)
+    .filter(r => !project || projectOf(r) === project)
     .filter(r => matches(r, TASK_SEARCH_FIELDS)));
   // A schedule is searched by what the row says: Active/Paused, "Every day at 9:00".
-  const scheduleRows = state.schedules.filter(r => !project || r.repo === project)
+  const scheduleRows = state.schedules.filter(r => !project || projectOf(r) === project)
     .map(r => ({ ...r, state: r.enabled ? "active" : "paused", words: describeCron(r.cron) }));
   const emptyFor = (base) => (firstRun || !narrowed ? base : windowMessage());
 
@@ -1736,7 +1736,7 @@ function draw(state) {
       `</div>`, false, "schedule");
   // The Stats view answers to the same toolbar as the finished list.
   const statRows = state.archive.filter(inWindow)
-    .filter(r => !project || r.repo === project)
+    .filter(r => !project || projectOf(r) === project)
     .filter(r => matches(r, TASK_SEARCH_FIELDS));
   document.getElementById("stats-tip").hidden = true; // what it pointed at is about to be redrawn
   // Only while it's open: a state push shouldn't add this up for nobody.
@@ -1907,7 +1907,7 @@ function statsPanel(rows) {
   const models = rows.filter(r => !r.command); // a command task has no model to report
   return `<div class="tiles">${tiles}</div>` +
     `<div class="stat-block"><h2>Finished over time</h2>${statsChart(rows)}</div>` +
-    (project ? "" : statsTable("By project", "Project", rows, r => r.repo, baseName)) +
+    (project ? "" : statsTable("By project", "Project", rows, projectOf, baseName)) +
     statsTable("By agent", "Agent", rows, agentOf) +
     (models.length ? statsTable("By model", "Model", models, modelOf) : "");
 }
@@ -1965,13 +1965,26 @@ function baseName(path) {
   return path.replace(/\/+$/, "").split("/").pop() || path;
 }
 
+// The project a row belongs to: a git worktree counts as its main repo. A node
+// on an older furmi doesn't say, so its rows go by their folder.
+const projectOf = r => r.project || r.repo;
+
+// The projects to offer. Only ones that have a task: a schedule's repo with
+// nothing run yet would be an empty entry. A folder that is gone (a deleted
+// worktree, say) is offered only while work is still waiting on it; what
+// finished there stays under "All projects".
+function projectsOf(state) {
+  const open = [...state.drafts, ...state.queue, ...state.running];
+  return [...new Set([...open, ...state.archive.filter(r => !r.gone)].map(projectOf))].sort();
+}
+
 // The sidebar: the lists, each with how many it holds, and the projects the
 // tasks belong to. The page title says which list is open.
 function drawSide(state) {
   const view = activeView();
   // The numbers count what the list would show: with a project picked, that
   // project's tasks only, so a "0" never sits over a list with something in it.
-  const inProject = rows => project ? rows.filter(r => r.repo === project) : rows;
+  const inProject = rows => project ? rows.filter(r => projectOf(r) === project) : rows;
   const scoped = {
     drafts: inProject(state.drafts), queue: inProject(state.queue), running: inProject(state.running),
     archive: inProject(state.archive), schedules: inProject(state.schedules),
@@ -1989,8 +2002,7 @@ function drawSide(state) {
   document.getElementById("view-title").textContent = view.label;
   document.getElementById("view-desc").textContent = view.desc + (project ? ` Showing ${baseName(project)}.` : "");
 
-  // Only projects that have a task: a schedule's repo with nothing run yet would be an empty entry.
-  const repos = [...new Set(allTasks(state).map(r => r.repo))].sort();
+  const repos = projectsOf(state);
   if (project && !repos.includes(project)) project = null; // nothing left in it
   document.getElementById("projects-wrap").hidden = repos.length === 0;
   const projectSel = document.getElementById("project-select");
@@ -2000,7 +2012,7 @@ function drawSide(state) {
   projectSel.value = project || "";
   const tasks = allTasks(state);
   const all = tasks.length;
-  const count = repo => tasks.filter(r => r.repo === repo).length;
+  const count = repo => tasks.filter(r => projectOf(r) === repo).length;
   document.getElementById("projects").innerHTML = [null, ...repos].map(repo => {
     const on = project === repo;
     return `<button data-project="${repo === null ? "" : escapeHtml(repo)}" class="${on ? "active" : ""}" aria-pressed="${on}"` +

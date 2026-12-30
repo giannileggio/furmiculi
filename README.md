@@ -463,6 +463,9 @@ runs in, the agent, model and when-done step, the tokens it used, and the same
 buttons the row carries. The id has a copy button in the row and in that view.
 **Search** above the tables narrows them to what matches — id, ask, project,
 branch, agent, model, and every word counts — and `Esc` clears it.
+**Projects** in the sidebar narrows them to one project. Tasks that ran in a git
+worktree count under its main repo, and a project whose folder is gone is left
+out once nothing is waiting or running in it; its tasks stay under All projects.
 
 It reads like a list, too: `/` jumps to the search box, `1`–`4` switch tabs,
 `j`/`k` walk the rows, `Enter` opens the highlighted one, `o` shows what the

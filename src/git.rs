@@ -137,6 +137,30 @@ fn common_dir(dir: &Path) -> Result<std::path::PathBuf> {
     Ok(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
 }
 
+/// The main checkout `dir` is a linked worktree of; `None` when it isn't one
+/// (or its repo is bare, or gone). Reads git's own files rather than running
+/// git: the dashboard asks this of every project each time it builds its state.
+pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+    // A worktree's `.git` is a file; in a main checkout it is a folder.
+    let link = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let git_dir = dir.join(link.strip_prefix("gitdir:")?.trim());
+    // Only a worktree's git dir has this (a submodule's doesn't).
+    let common = std::fs::read_to_string(git_dir.join("commondir")).ok()?;
+    let common = git_dir.join(common.trim()).canonicalize().ok()?;
+    if common.file_name()? != ".git" {
+        return None;
+    }
+    let main = common.parent()?;
+    // Git resolves symlinks, so under a symlinked home this would not be the
+    // path the repo's own tasks name.
+    let home = crate::home::expand_tilde(Path::new("~"));
+    let in_home = home
+        .canonicalize()
+        .ok()
+        .and_then(|real| Some(home.join(main.strip_prefix(real).ok()?)));
+    Some(in_home.unwrap_or_else(|| main.to_path_buf()))
+}
+
 /// Makes `path` a worktree of `repo` on `branch`, creating the branch from
 /// the repo's HEAD if needed. An existing `path` is reused as is (whatever
 /// branch the agent left it on), so a retried task picks up where the
@@ -703,6 +727,22 @@ mod tests {
             git(p, args).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn a_worktree_knows_its_main_checkout() {
+        let repo = repo();
+        let other = tempfile::tempdir().unwrap();
+        let wt = other.path().join("wt");
+        ensure_worktree(repo.path(), &wt, "side").unwrap();
+        assert_eq!(
+            main_checkout(&wt),
+            Some(repo.path().canonicalize().unwrap())
+        );
+        assert_eq!(main_checkout(repo.path()), None);
+        assert_eq!(main_checkout(other.path()), None, "not a repo");
+        std::fs::remove_dir_all(&wt).unwrap();
+        assert_eq!(main_checkout(&wt), None, "gone");
     }
 
     fn current_branch(dir: &Path) -> String {

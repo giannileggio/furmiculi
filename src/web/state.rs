@@ -39,6 +39,11 @@ struct Row {
     tokens_in: Option<u64>,
     tokens_out: Option<u64>,
     repo: String,
+    /// What the page groups it under: the main repo when `repo` is one of its
+    /// worktrees, else `repo` itself.
+    project: String,
+    /// Whether the `repo` folder no longer exists.
+    gone: bool,
     branch: String,
     /// The agent's name, or `command` for a command task.
     agent: String,
@@ -81,6 +86,8 @@ struct ScheduleRow {
     cron: String,
     next: String,
     repo: String,
+    /// See `Row::project`.
+    project: String,
     /// The task its latest firing made, and how that went.
     #[serde(skip_serializing_if = "Option::is_none")]
     last_run: Option<LastRun>,
@@ -324,10 +331,12 @@ fn build_state_json(home: &Home, cwd_repo: Option<&str>) -> Result<String> {
         &[&running_tasks, &queue_tasks, &draft_tasks, &archive_tasks],
     );
 
+    let mut projects = Projects::default();
     let schedules: Vec<ScheduleRow> =
         load_all(md_files(&home.schedules())?, Schedule::load, &mut invalid)
             .into_iter()
             .map(|s| {
+                let repo = s.spec.resolve(&config.defaults).repo;
                 let next = match s.next_after(chrono::Local::now()) {
                     Ok(t) if s.enabled => fmt_time(t.fixed_offset()),
                     Ok(_) => "-".into(),
@@ -339,7 +348,8 @@ fn build_state_json(home: &Home, cwd_repo: Option<&str>) -> Result<String> {
                     enabled: s.enabled,
                     cron: s.cron.clone(),
                     next,
-                    repo: contract_tilde(&s.spec.resolve(&config.defaults).repo),
+                    project: projects.of(&repo).0,
+                    repo: contract_tilde(&repo),
                     last_run: {
                         let by = format!("schedule:{}", s.id);
                         running_tasks
@@ -392,12 +402,21 @@ fn build_state_json(home: &Home, cwd_repo: Option<&str>) -> Result<String> {
             .iter()
             .map(|t| Row {
                 waits: crate::run::blocked_by(home, t),
-                ..to_row(t, &config)
+                ..to_row(t, &config, &mut projects)
             })
             .collect(),
-        drafts: draft_tasks.iter().map(|t| to_row(t, &config)).collect(),
-        running: running_tasks.iter().map(|t| to_row(t, &config)).collect(),
-        archive: archive_tasks.iter().map(|t| to_row(t, &config)).collect(),
+        drafts: draft_tasks
+            .iter()
+            .map(|t| to_row(t, &config, &mut projects))
+            .collect(),
+        running: running_tasks
+            .iter()
+            .map(|t| to_row(t, &config, &mut projects))
+            .collect(),
+        archive: archive_tasks
+            .iter()
+            .map(|t| to_row(t, &config, &mut projects))
+            .collect(),
         schedules,
         templates,
         invalid,
@@ -562,8 +581,30 @@ fn form_info(
     }
 }
 
-fn to_row(t: &Task, config: &Config) -> Row {
+/// The project of each folder and whether the folder is gone, looked up once
+/// per folder: an archive holds thousands of tasks in a handful of them.
+#[derive(Default)]
+struct Projects(HashMap<PathBuf, (String, bool)>);
+
+impl Projects {
+    fn of(&mut self, repo: &Path) -> (String, bool) {
+        if let Some(known) = self.0.get(repo) {
+            return known.clone();
+        }
+        let main = crate::git::main_checkout(repo);
+        let found = (
+            contract_tilde(main.as_deref().unwrap_or(repo)),
+            // A folder that can't be looked at isn't known to be gone.
+            !repo.try_exists().unwrap_or(true),
+        );
+        self.0.insert(repo.to_path_buf(), found.clone());
+        found
+    }
+}
+
+fn to_row(t: &Task, config: &Config, projects: &mut Projects) -> Row {
     let eff = t.spec.resolve(&config.defaults);
+    let (project, gone) = projects.of(&eff.repo);
     let at = match (t.finished_at, t.started_at, t.scheduled_at) {
         (Some(at), _, _) | (None, Some(at), _) | (None, None, Some(at)) => Some(at),
         (None, None, None) => None,
@@ -589,6 +630,8 @@ fn to_row(t: &Task, config: &Config) -> Row {
         tokens_in: t.tokens_in,
         tokens_out: t.tokens_out,
         repo: contract_tilde(&eff.repo),
+        project,
+        gone,
         branch: t.effective_branch(config).unwrap_or_else(|| "-".into()),
         agent: eff.runner().to_string(),
         command: eff.run.is_some(),
@@ -652,6 +695,26 @@ pub(super) fn capacity(home: &Home, cwd_repo: Option<&str>) -> Result<crate::nod
 mod tests {
     use super::*;
     use crate::spec::TaskSpec;
+
+    fn to_row(t: &Task, config: &Config) -> Row {
+        super::to_row(t, config, &mut Projects::default())
+    }
+
+    #[test]
+    fn a_row_says_when_its_folder_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut task = task("t");
+        task.spec.repo = dir.path().join("app");
+        std::fs::create_dir(&task.spec.repo).unwrap();
+        let row = to_row(&task, &Config::default());
+        assert!(!row.gone);
+        assert_eq!(row.project, row.repo);
+
+        std::fs::remove_dir(&task.spec.repo).unwrap();
+        let row = to_row(&task, &Config::default());
+        assert!(row.gone);
+        assert_eq!(row.project, row.repo);
+    }
 
     /// Pushes every stamped path's mtime into the past, as if the files had
     /// been quiet for a while (a fresh mtime is deliberately not trusted).

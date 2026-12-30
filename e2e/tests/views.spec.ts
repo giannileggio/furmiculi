@@ -1,6 +1,7 @@
 // Ways around a list that aren't the tabs: the numbers on top, the column
 // headers, and the time window — plus the live age of a run and the readable
 // view of an agent's JSON output.
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { expect, openDashboard, row, tab, test, type Forge, count, view } from "./fixtures";
@@ -20,6 +21,41 @@ function finish(forge: Forge, id: string, finishedAt: string) {
 }
 
 test.describe("with the runner off", () => {
+  test("worktrees count under their main repo, and gone folders are not projects", async ({ page, forge }) => {
+    const root = path.dirname(forge.repo);
+    const worktree = path.join(root, "side-worktree");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "side", worktree], { cwd: forge.repo });
+    const gone = path.join(root, "gone-finished");
+    const awaited = path.join(root, "gone-waiting");
+    fs.mkdirSync(gone);
+    fs.mkdirSync(awaited);
+    const addIn = (repo: string, id: string) =>
+      forge.furmi("add", "--repo", repo, "--no-worktree", "--id", id, "--prompt", "true");
+    forge.add("in-main", "true");
+    addIn(worktree, "in-worktree");
+    addIn(gone, "was-finished");
+    addIn(awaited, "still-waiting");
+    finish(forge, "was-finished", new Date().toISOString());
+    fs.rmdirSync(gone);
+    fs.rmdirSync(awaited);
+    await openDashboard(page, forge);
+
+    const projects = page.locator("#projects button");
+    await expect(projects.locator(".label")).toHaveText(["All projects", "gone-waiting", "repo"]);
+    await expect(projects.locator(".count")).toHaveText(["4", "1", "2"]);
+    await expect(page.locator("#project-select option")).toHaveText(["All", "gone-waiting", "repo"]);
+
+    // Picking the repo shows the worktree's task with its own.
+    await projects.filter({ hasText: "repo" }).click();
+    await expect(page.locator("#panel-queue tbody tr")).toHaveCount(2);
+    await expect(row(page, "in-worktree")).toBeVisible();
+
+    // What finished in the gone folder is still there under all of them.
+    await projects.filter({ hasText: "All projects" }).click();
+    await tab(page, "archive").click();
+    await expect(row(page, "was-finished")).toBeVisible();
+  });
+
   test("the agent and the model get a column and a mark each", async ({ page, forge }) => {
     forge.add("branded", "true", "--agent", "claude", "--model", "claude-sonnet-4");
     // A real-world local model string, which has to match on its family.
