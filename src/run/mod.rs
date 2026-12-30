@@ -346,11 +346,14 @@ mod budget_tests {
         config.runner.daily_token_budget = Some(100);
         let now = now();
         for id in ["new", "stale"] {
-            let mut task = Task::new(id.into(), Default::default(), "p".into());
-            task.finished_at = Some(now);
-            task.tokens_in = Some(10);
-            task.create(&home.archive().join(format!("{id}.md")))
-                .unwrap();
+            let finished = now.to_rfc3339();
+            std::fs::write(
+                home.archive().join(format!("{id}.md")),
+                format!(
+                    "---\nid: {id}\nrepo: /tmp\nstatus: done\nfinished_at: {finished}\ntokens_in: 10\n---\n\np\n"
+                ),
+            )
+            .unwrap();
         }
         let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(400_000);
         std::fs::File::options()
