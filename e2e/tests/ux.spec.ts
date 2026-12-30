@@ -263,7 +263,7 @@ test.describe("with the runner on", () => {
   });
 
   test("a task that was tried twice lets you read either try", async ({ page, forge }) => {
-    forge.add("twice", "echo try-number-$(ls .tries 2>/dev/null | wc -l); mkdir -p .tries; touch .tries/$$; exit 1", "--retries", "1");
+    forge.add("twice", "echo try-number-$(ls .tries 2>/dev/null | wc -l | tr -d " "); mkdir -p .tries; touch .tries/$$; exit 1", "--retries", "1");
     await openDashboard(page, forge);
     await view(page, "failed").click();
     await expect(row(page, "twice").locator(".badge")).toHaveText("Failed", { timeout: 30_000 });
