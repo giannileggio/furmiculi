@@ -95,6 +95,7 @@ struct SpecArgs {
     /// prompt, agent, model or mode. Runs in the repo itself unless --worktree.
     #[arg(long, conflicts_with_all = ["text", "prompt", "agent", "model", "mode"])]
     run: Option<String>,
+    /// Branch to work on. Default: `furmi/<id>` in its own worktree.
     #[arg(long)]
     branch: Option<String>,
     /// Run in a dedicated worktree, for a task that wouldn't by default.
@@ -103,14 +104,17 @@ struct SpecArgs {
     /// Run directly in the repo instead of a dedicated worktree.
     #[arg(long)]
     no_worktree: bool,
+    /// Agent to run: a name in `config.toml` `[agents.*]` (default: from `furmi init`).
     #[arg(long)]
     agent: Option<String>,
+    /// Model id, as that agent's CLI expects (default: the agent's own).
     #[arg(long)]
     model: Option<String>,
     #[arg(long, value_enum)]
     mode: Option<Mode>,
     #[arg(long, value_enum)]
     on_finish: Option<OnFinish>,
+    /// Extra attempts after a failure (default: 1).
     #[arg(long)]
     retries: Option<u32>,
     /// e.g. 5m, 1h
