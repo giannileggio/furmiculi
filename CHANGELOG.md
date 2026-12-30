@@ -6,6 +6,10 @@ lists what changed between them.
 
 ## Unreleased
 
+Performance
+
+- With a daily token budget set, the runner no longer parses the whole archive on every pass to add up today's tokens.
+
 Housekeeping
 
 - A command task (`run:`) that exits 127 is no longer taken for a missing agent and run again.
