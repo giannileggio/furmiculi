@@ -11,6 +11,10 @@ Dashboard
 - A task's button says it is working from the first click ("Trying again…") and stays off until the list has caught up, and Try again confirms with a message. Before, nothing showed, and a second click answered with an error.
 - The dashboard no longer reads the whole archive again for every schedule each time it builds its state, which took seconds with thousands of finished tasks.
 
+Security
+
+- `tiny_http` 0.12.2, which serves the dashboard, fixes header injection (RUSTSEC-2026-0729) and request smuggling (RUSTSEC-2026-0730).
+
 Runner
 
 - A reply pi cut off at the model's output limit (`stopReason: "length"`) now fails its attempt instead of archiving as done. pi exits 0 on it, so the event stream is the only sign the answer was truncated; a later turn that finishes still counts as success.
