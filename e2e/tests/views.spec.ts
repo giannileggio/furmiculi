@@ -202,7 +202,7 @@ test.describe("with the runner on", () => {
 
     // "Failed" opens that tab with just those rows...
     await view(page, "failed").click();
-    await expect(page.locator("#view-title")).toHaveText("Failed");
+    await expect(page.locator("#view-title")).toHaveText(/^\d+ tasks? failed$/);
     await expect(page.locator("#panel-archive tbody tr")).toHaveCount(1);
     await expect(page.locator("#panel-archive tbody tr")).toContainText("went-bad");
 

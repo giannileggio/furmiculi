@@ -6,6 +6,10 @@ lists what changed between them.
 
 ## Unreleased
 
+Dashboard
+
+- A new look, "Ant trail": warm light and dark themes, icons in the sidebar, and a headline that counts what is waiting. Waiting, Working, Needs review and Drafts show a card per task with its time in a tile; the other lists stay compact rows.
+
 ## 0.14.0
 
 Security

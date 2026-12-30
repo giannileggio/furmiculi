@@ -36,7 +36,7 @@ task, getting the job done while you're away.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-dark.png">
-    <img src="assets/dashboard.png" alt="The furmi dashboard: counts for waiting, working, done, failed, needs review and repeating tasks, above the queue" width="820">
+    <img src="assets/dashboard.png" alt="The furmi dashboard: a sidebar counting waiting, working, needs review, failed, finished and repeating tasks, beside a card for each waiting task" width="820">
   </picture>
 </p>
 
