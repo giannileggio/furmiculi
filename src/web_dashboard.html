@@ -1644,7 +1644,10 @@ function noteEnded(state) {
     }
   }
   endedKnown = now;
-  endedFloor = olderCount(state) ? Math.min(...state.archive.map(r => Date.parse(r.when_at)).filter(Number.isFinite)) : -Infinity;
+  // Where the newest ones stop. An older one that needs review is sent too, and
+  // would drag this back.
+  const sent = state.archive.filter(r => r.status !== "needs_review").map(r => Date.parse(r.when_at)).filter(Number.isFinite);
+  endedFloor = olderCount(state) && sent.length ? Math.min(...sent) : -Infinity;
   const count = unseen + (state.counts.needs_review || 0);
   document.title = count > 0 ? `(${count}) Furmiculi` : "Furmiculi";
   if (badgeShown !== count > 0) { badgeShown = count > 0; badgeIcon(count); }
