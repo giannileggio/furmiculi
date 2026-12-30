@@ -10,6 +10,10 @@ Performance
 
 - With a daily token budget set, the runner no longer parses the whole archive on every pass to add up today's tokens.
 
+Housekeeping
+
+- A command task (`run:`) that exits 127 is no longer taken for a missing agent and run again.
+
 Dashboard
 
 - A task's button says it is working from the first click ("Trying again…") and stays off until the list has caught up, and Try again confirms with a message. Before, nothing showed, and a second click answered with an error.

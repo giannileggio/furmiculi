@@ -100,6 +100,7 @@ Don't edit these by hand. Use `furmi` commands to change the status.
 | `status`      | `draft` → `pending` → `running` → `done` \| `failed` \| `cancelled` \| `needs_review` (a task starts as `pending`, or as `draft` if saved for review) |
 | `attempts`    | Attempts started so far. |
 | `interruptions` | Attempts cut short from outside (tmux or the machine went away). They are requeued at once and don't count against `retries`, up to 5 times. |
+| `auto_requeues` | Times housekeeping requeued the task after a failure caused by the machine (tmux gone, agent not installed). Capped by `[housekeeping] max_requeues`. |
 | `started_at`, `finished_at` | RFC 3339. |
 | `exit_code`   | Headless mode and command tasks only. |
 | `tmux_window` | Where the task is or was running. |

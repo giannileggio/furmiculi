@@ -80,7 +80,8 @@ test("a waiting task can be edited, then cancelled and tried again", async ({ pa
   await page.locator("#f-submit").click();
   await expect(page.locator("#toast")).toHaveText(`Saved ${id}`);
   expect(fs.readFileSync(forge.taskFile(id)!, "utf8")).toContain("echo second version");
-  await expect(row(page, id).locator("td").nth(4)).not.toHaveText(/^\s*$/); // it has a start time now
+  // Wait for the list to show the new start time: "Drop it" only asks once it has it.
+  await expect(row(page, id).locator("td").nth(4)).toContainText("in 3 h");
 
   // It has a start time of its own, which dropping would lose: so it asks.
   await row(page, id).getByRole("button", { name: "Drop it" }).click();
