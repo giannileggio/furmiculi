@@ -6,31 +6,30 @@ lists what changed between them.
 
 ## Unreleased
 
-Performance
-
-- With a daily token budget set, the runner no longer parses the whole archive on every pass to add up today's tokens.
-- The dashboard receives only the newest 500 finished tasks (and any older one that needs review), so a large archive no longer makes every update large. The sidebar still counts all of them; lists, search, Stats and a project's numbers cover the ones shown.
-
-Housekeeping
-
-- A command task (`run:`) that exits 127 is no longer taken for a missing agent and run again.
-
-Dashboard
-
-- A task's button says it is working from the first click ("Trying again…") and stays off until the list has caught up, and Try again confirms with a message. Before, nothing showed, and a second click answered with an error.
-- The dashboard no longer reads the whole archive again for every schedule each time it builds its state, which took seconds with thousands of finished tasks.
+## 0.14.0
 
 Security
 
 - `tiny_http` 0.12.2, which serves the dashboard, fixes header injection (RUSTSEC-2026-0729) and request smuggling (RUSTSEC-2026-0730).
 
+Dashboard
+
+- A task's button says it is working from the first click ("Trying again…") and stays off until the list has caught up, and Try again confirms with a message. Before, nothing showed, and a second click answered with an error.
+- The dashboard no longer reads the whole archive again for every schedule each time it builds its state, which took seconds with thousands of finished tasks.
+- The project list groups tasks that ran in a git worktree under the worktree's main repo, and leaves out projects whose folder no longer exists unless a draft, waiting or running task still points there. Before, every worktree a task was queued in was a project of its own, for good. The finished tasks are still under All projects.
+
+Performance
+
+- With a daily token budget set, the runner no longer parses the whole archive on every pass to add up today's tokens.
+- The dashboard receives only the newest 500 finished tasks (and any older one that needs review), so a large archive no longer makes every update large. The sidebar still counts all of them; lists, search, Stats and a project's numbers cover the ones shown.
+
 Runner
 
 - A reply pi cut off at the model's output limit (`stopReason: "length"`) now fails its attempt instead of archiving as done. pi exits 0 on it, so the event stream is the only sign the answer was truncated; a later turn that finishes still counts as success.
 
-Dashboard
+Housekeeping
 
-- The project list groups tasks that ran in a git worktree under the worktree's main repo, and leaves out projects whose folder no longer exists unless a draft, waiting or running task still points there. Before, every worktree a task was queued in was a project of its own, for good. The finished tasks are still under All projects.
+- A command task (`run:`) that exits 127 is no longer taken for a missing agent and run again.
 
 ## 0.13.0
 
