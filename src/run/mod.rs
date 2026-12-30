@@ -279,9 +279,18 @@ pub fn budget(home: &Home, config: &Config, now: DateTime<FixedOffset>) -> Optio
         .daily_token_budget
         .filter(|limit| *limit > 0)?;
     let today = now.date_naive();
+    // This runs on every tick, over an archive that only grows. A task is saved
+    // as it is archived, so a file last written before this can't have finished
+    // today. Two days, to stay clear of midnight and clock changes.
+    let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
     let spent = md_files(&home.archive())
         .unwrap_or_default()
         .iter()
+        .filter(|path| {
+            std::fs::metadata(path)
+                .and_then(|m| m.modified())
+                .map_or(true, |at| at >= recent)
+        })
         .filter_map(|path| Task::load(path).ok())
         .filter(|t| {
             t.finished_at
@@ -320,4 +329,37 @@ pub(super) fn load_tasks(home: &Home, status: Status) -> Result<Vec<(PathBuf, Ta
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn todays_tokens_are_read_from_recently_written_files_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::resolve(Some(dir.path().to_path_buf())).unwrap();
+        for d in home.dirs() {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let mut config = Config::default();
+        config.runner.daily_token_budget = Some(100);
+        let now = now();
+        for id in ["new", "stale"] {
+            let mut task = Task::new(id.into(), Default::default(), "p".into());
+            task.finished_at = Some(now);
+            task.tokens_in = Some(10);
+            task.create(&home.archive().join(format!("{id}.md")))
+                .unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(400_000);
+        std::fs::File::options()
+            .write(true)
+            .open(home.archive().join("stale.md"))
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+
+        assert_eq!(budget(&home, &config, now).unwrap().spent, 10);
+    }
 }
