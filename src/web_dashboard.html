@@ -192,6 +192,7 @@
   .badge.needs_review { color: var(--review); }
 
   .empty { padding: 30px; text-align: center; color: var(--muted); }
+  .older { margin: 0; padding: 10px 16px; font-size: 12.5px; color: var(--muted); }
 
   .actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .actions button {
@@ -1071,9 +1072,9 @@ const VIEWS = [
     count: s => s.archive.filter(r => r.status === "needs_review").length,
     desc: "The session ended without being marked done or failed. Look at the result, then decide." },
   { id: "failed", tab: "archive", filter: "failed", label: "Failed", alert: true,
-    count: s => s.archive.filter(r => r.status === "failed").length,
+    count: s => s.totals ? s.totals.failed : s.archive.filter(r => r.status === "failed").length,
     desc: "These didn't work out. The reason is shown; you can try again." },
-  { id: "finished", tab: "archive", label: "Finished", count: s => s.archive.length,
+  { id: "finished", tab: "archive", label: "Finished", count: s => s.archive.length + s.older,
     desc: "Done, failed and cancelled tasks." },
   { id: "repeating", tab: "schedules", label: "Repeating", count: s => s.schedules.length,
     desc: "Schedules that queue a task again each time they come round." },
@@ -1593,6 +1594,7 @@ function browserNotifyOn() {
   catch (e) { return false; }
 }
 let endedKnown = null;      // task id -> status, as of the last look
+let endedFloor = -Infinity;
 let unseen = 0;             // ended while the tab was in the background
 const baseIcons = [...document.querySelectorAll('link[rel="icon"]')];
 function badgeIcon(count) {
@@ -1619,11 +1621,20 @@ function badgeIcon(count) {
     img.src = "/logo.png";
   } catch (e) { /* the title still says it */ }
 }
+// How many finished tasks the server counted but did not send: it sends the
+// newest ones only.
+function olderCount(state) {
+  const c = state.counts;
+  return Math.max(0, c.done + c.failed + c.cancelled + c.needs_review - state.archive.length);
+}
+
 function noteEnded(state) {
   const now = new Map(state.archive.map(r => [r.id, r.status]));
   if (endedKnown) {
     for (const r of state.archive) {
       if (endedKnown.has(r.id) || r.status === "cancelled") continue;
+      // An old one that moved into the list because a newer one left it.
+      if (Date.parse(r.when_at) <= endedFloor) continue;
       if (document.hidden) unseen++;
       if (document.hidden && browserNotifyOn()) {
         const verdict = { done: "finished", failed: "failed", needs_review: "needs a look" }[r.status] || r.status;
@@ -1633,6 +1644,7 @@ function noteEnded(state) {
     }
   }
   endedKnown = now;
+  endedFloor = olderCount(state) ? Math.min(...state.archive.map(r => Date.parse(r.when_at)).filter(Number.isFinite)) : -Infinity;
   const count = unseen + (state.counts.needs_review || 0);
   document.title = count > 0 ? `(${count}) Furmiculi` : "Furmiculi";
   if (badgeShown !== count > 0) { badgeShown = count > 0; badgeIcon(count); }
@@ -1727,7 +1739,11 @@ function draw(state) {
     : `<div class="empty">Nothing is waiting.</div>`), true);
   document.getElementById("panel-running").innerHTML = taskTable(taskRows(state.running), withNode(TASK_COLS, state),
     emptyFor(`<div class="empty">No ants at work right now.</div>`), true);
-  document.getElementById("panel-archive").innerHTML = taskTable(taskRows(state.archive), withNode(TASK_COLS, state),
+  const older = olderCount(state);
+  const olderNote = older === 0 ? "" :
+    `<p class="older">Showing the latest ${state.archive.length} of ${state.archive.length + older} finished tasks. ` +
+    `Older ones are in <code>${escapeHtml(state.home)}/archive</code>.</p>`;
+  document.getElementById("panel-archive").innerHTML = olderNote + taskTable(taskRows(state.archive), withNode(TASK_COLS, state),
     emptyFor(`<div class="empty">${filter ? `No ${STATUS_LABELS[filter].toLowerCase()} tasks.` : "Nothing has finished yet."}</div>`), true);
   document.getElementById("panel-schedules").innerHTML = taskTable(
     scheduleRows.filter(r => matches(r, SCHEDULE_SEARCH_FIELDS)), withNode(SCHEDULE_COLS, state),
@@ -1741,7 +1757,7 @@ function draw(state) {
   document.getElementById("stats-tip").hidden = true; // what it pointed at is about to be redrawn
   // Only while it's open: a state push shouldn't add this up for nobody.
   document.getElementById("panel-stats").innerHTML = activeTab() !== "stats" ? ""
-    : statRows.length > 0 ? statsPanel(statRows)
+    : statRows.length > 0 ? olderNote + statsPanel(statRows)
     : emptyFor(`<div class="empty">Nothing has finished yet.</div>`);
   // Say what the box is searching, and how much of it is left.
   const tab = activeTab();
@@ -1990,6 +2006,8 @@ function drawSide(state) {
     drafts: inProject(state.drafts), queue: inProject(state.queue), running: inProject(state.running),
     archive: inProject(state.archive), schedules: inProject(state.schedules),
     templates: state.templates, // a template is not tied to a project
+    // Totals over every finished task; a project's numbers only cover the rows sent.
+    totals: project ? null : state.counts, older: project ? 0 : olderCount(state),
   };
   // Drafts and templates are kept for later, not work in the queue: their own section.
   const navButtons = saved => VIEWS.filter(v => !!v.saved === saved).map(v => {
@@ -2012,7 +2030,7 @@ function drawSide(state) {
     `<option value="${repo === null ? "" : escapeHtml(repo)}">${repo === null ? "All" : escapeHtml(baseName(repo))}</option>`).join("");
   projectSel.value = project || "";
   const tasks = allTasks(state);
-  const all = tasks.length;
+  const all = tasks.length + olderCount(state);
   const count = repo => tasks.filter(r => projectOf(r) === repo).length;
   document.getElementById("projects").innerHTML = [null, ...repos].map(repo => {
     const on = project === repo;

@@ -285,6 +285,11 @@ pub(super) fn state_json(home: &Home, cwd_repo: Option<&str>) -> Result<String> 
     Ok(json)
 }
 
+/// How many finished tasks `/api/state` sends, newest first. The frame goes to
+/// every open tab on every change, so it can't grow with the archive. `counts`
+/// still covers all of them.
+const ARCHIVE_ROWS: usize = 500;
+
 fn build_state_json(home: &Home, cwd_repo: Option<&str>) -> Result<String> {
     #[cfg(test)]
     BUILDS.with(|b| b.set(b.get() + 1));
@@ -415,6 +420,10 @@ fn build_state_json(home: &Home, cwd_repo: Option<&str>) -> Result<String> {
             .collect(),
         archive: archive_tasks
             .iter()
+            .enumerate()
+            // One that needs review waits for a person, however old it is.
+            .filter(|(i, t)| *i < ARCHIVE_ROWS || t.status == Status::NeedsReview)
+            .map(|(_, t)| t)
             .map(|t| to_row(t, &config, &mut projects))
             .collect(),
         schedules,
@@ -904,6 +913,34 @@ mod tests {
         assert!(row.command);
         assert_eq!(row.model, "-");
         assert_eq!(row.summary, "make backup");
+    }
+
+    #[test]
+    fn only_the_newest_finished_tasks_are_sent_but_all_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = home_in(&dir);
+        let start = now() - chrono::Duration::days(1);
+        for i in 0..ARCHIVE_ROWS + 2 {
+            let mut t = task(&format!("t{i}"));
+            // The oldest still needs a look.
+            t.status = if i == 0 {
+                Status::NeedsReview
+            } else {
+                Status::Done
+            };
+            t.finished_at = Some(start + chrono::Duration::seconds(i as i64));
+            t.save(&home.archive().join(format!("t{i}.md"))).unwrap();
+        }
+
+        let state: serde_json::Value =
+            serde_json::from_str(&build_state_json(&home, None).unwrap()).unwrap();
+        let rows = state["archive"].as_array().unwrap();
+        assert_eq!(rows.len(), ARCHIVE_ROWS + 1);
+        assert_eq!(rows[0]["id"], format!("t{}", ARCHIVE_ROWS + 1));
+        assert!(rows.iter().any(|r| r["id"] == "t0"));
+        assert!(!rows.iter().any(|r| r["id"] == "t1"));
+        assert_eq!(state["counts"]["done"], ARCHIVE_ROWS + 1);
+        assert_eq!(state["counts"]["needs_review"], 1);
     }
 
     #[test]

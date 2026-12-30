@@ -6,6 +6,10 @@ lists what changed between them.
 
 ## Unreleased
 
+Performance
+
+- The dashboard receives only the newest 500 finished tasks (and any older one that needs review), so a large archive no longer makes every update large. The sidebar still counts all of them; lists, search, Stats and a project's numbers cover the ones shown.
+
 Dashboard
 
 - A task's button says it is working from the first click ("Trying again…") and stays off until the list has caught up, and Try again confirms with a message. Before, nothing showed, and a second click answered with an error.

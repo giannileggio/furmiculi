@@ -21,6 +21,21 @@ function finish(forge: Forge, id: string, finishedAt: string) {
 }
 
 test.describe("with the runner off", () => {
+  test("a long archive shows the latest 500 and counts all of them", async ({ page, forge }) => {
+    for (let i = 0; i < 502; i++) {
+      fs.writeFileSync(
+        path.join(forge.home, "archive", `old-${i}.md`),
+        `---\nid: old-${i}\nrepo: ${forge.repo}\nstatus: done\nfinished_at: 2026-01-01T00:00:00Z\n---\n\ntrue\n`,
+      );
+    }
+    await openDashboard(page, forge);
+
+    await expect(view(page, "finished").locator(".count")).toHaveText("502");
+    await tab(page, "archive").click();
+    await expect(page.locator("#panel-archive")).toContainText("latest 500 of 502");
+    await expect(page.locator("#panel-archive tbody tr")).toHaveCount(500);
+  });
+
   test("worktrees count under their main repo, and gone folders are not projects", async ({ page, forge }) => {
     const root = path.dirname(forge.repo);
     const worktree = path.join(root, "side-worktree");
