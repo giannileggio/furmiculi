@@ -282,7 +282,7 @@ pub fn budget(home: &Home, config: &Config, now: DateTime<FixedOffset>) -> Optio
     // This runs on every tick, over an archive that only grows. A task is saved
     // as it is archived, so a file last written before this can't have finished
     // today. Two days, to stay clear of midnight and clock changes.
-    let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
+    let recent = std::time::SystemTime::from(now - chrono::Duration::days(2));
     let spent = md_files(&home.archive())
         .unwrap_or_default()
         .iter()
