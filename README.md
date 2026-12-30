@@ -491,8 +491,10 @@ dashes pretending to be accounting. `furmi ls` shows what was reported, and so
 does the task view.
 
 It only binds to
-`127.0.0.1`, so anyone who can reach it could already run `furmi` locally
-themselves; there's no login. But a web page you visit can send requests to
+`127.0.0.1`, but the page still asks each browser on this machine to sign in
+once with `~/.furmiculi/.local-token` (`[web] trust_local = true` turns that
+off), because any program here can reach a loopback port and the page can queue
+work that runs as you. A web page you visit can send requests to
 `127.0.0.1` too, so the server only answers loopback `Host` names (against DNS
 rebinding) and accepts actions only with a random per-run token that just the
 dashboard page itself can read (against cross-site forgery). A task or
