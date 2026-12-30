@@ -368,7 +368,7 @@ fn build_state_json(home: &Home, cwd_repo: Option<&str>) -> Result<String> {
                                     .map(|at| at.to_rfc3339()),
                             })
                     },
-                    failing: crate::run::failure_streak(home, &s.id),
+                    failing: crate::run::failure_streak_in(&archive_tasks, &s.id),
                 }
             })
             .collect();

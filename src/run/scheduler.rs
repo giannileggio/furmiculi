@@ -140,10 +140,19 @@ fn has_queued_run(home: &Home, schedule_id: &str) -> bool {
 
 /// How many of the schedule's most recent finished runs failed in a row.
 pub fn failure_streak(home: &Home, schedule_id: &str) -> usize {
-    let mut runs: Vec<Task> = md_files(&home.archive())
+    let archive: Vec<Task> = md_files(&home.archive())
         .unwrap_or_default()
         .iter()
         .filter_map(|p| Task::load(p).ok())
+        .collect();
+    failure_streak_in(&archive, schedule_id)
+}
+
+/// [`failure_streak`] over an archive already in memory: reading thousands of
+/// files again for each schedule takes seconds.
+pub fn failure_streak_in(archive: &[Task], schedule_id: &str) -> usize {
+    let mut runs: Vec<&Task> = archive
+        .iter()
         .filter(|t| created_by_schedule(t, schedule_id))
         .collect();
     runs.sort_by_key(|t| std::cmp::Reverse(t.finished_at));
