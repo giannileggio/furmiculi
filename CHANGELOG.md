@@ -8,7 +8,12 @@ lists what changed between them.
 
 Performance
 
+- With a daily token budget set, the runner no longer parses the whole archive on every pass to add up today's tokens.
 - The dashboard receives only the newest 500 finished tasks (and any older one that needs review), so a large archive no longer makes every update large. The sidebar still counts all of them; lists, search, Stats and a project's numbers cover the ones shown.
+
+Housekeeping
+
+- A command task (`run:`) that exits 127 is no longer taken for a missing agent and run again.
 
 Dashboard
 

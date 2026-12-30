@@ -460,7 +460,9 @@ fn classify(task: &Task) -> Option<Cause> {
     if error.starts_with("invalid task:") && error.contains("is not on $PATH") {
         return Some(Cause::AgentMissing);
     }
-    if task.exit_code == Some(127) {
+    // A command task runs no agent: its 127 is its own line's doing, and
+    // running it again would repeat whatever it did before that.
+    if task.exit_code == Some(127) && task.spec.run.is_none() {
         return Some(Cause::AgentMissing);
     }
     let from_tmux = error.starts_with("could not start:") && error.contains("tmux");
@@ -838,6 +840,9 @@ mod tests {
             classify(&task("exited with status 127", Some(127))),
             Some(Cause::AgentMissing)
         );
+        let mut command = task("exited with status 127", Some(127));
+        command.spec.run = Some("no-such-program".into());
+        assert_eq!(classify(&command), None);
         assert_eq!(
             classify(&task("could not start: tmux new-window failed", None)),
             Some(Cause::Tmux)
