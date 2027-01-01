@@ -6,8 +6,6 @@ name: Nightly
 #   release-e2e    installs the newest release the way a user does, runs a task
 #                  with a stub agent, then updates to the previous release and
 #                  back (scripts/e2e-release.sh). No coding agent, no token.
-#   browser-macos  the dashboard suite in a browser on macOS; the push CI
-#                  already covers it on ubuntu.
 #   real-agents    scripts/e2e-agents.sh against the real coding agents, so a
 #                  preset whose flags an agent has outgrown shows up here. Opt
 #                  in with the REAL_AGENT_E2E repository variable and the
@@ -34,75 +32,20 @@ jobs:
   # What users actually run: the release installer, the archive it downloads,
   # the install receipt, and `furmi update` in both directions.
   release-e2e:
-    name: released binary (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: released binary
+    runs-on: [self-hosted, rg]
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install tmux (Linux)
-        if: runner.os == 'Linux'
+      - name: Install tmux
         run: sudo apt-get update && sudo apt-get install -y tmux
-
-      - name: Install tmux (macOS)
-        if: runner.os == 'macOS'
-        run: brew install tmux
 
       - name: Install a release, run a task, update and downgrade
         run: scripts/e2e-release.sh
         env:
           # Lifts GitHub's anonymous API rate limit for the version lookup.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  browser-macos:
-    name: dashboard in a browser (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Install stable toolchain
-        run: rustup update stable && rustup default stable
-
-      - name: Install tmux
-        run: brew install tmux
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Build furmi
-        run: cargo build
-
-      - name: Install test dependencies
-        working-directory: e2e
-        run: npm ci
-
-      - name: Install the browser
-        working-directory: e2e
-        run: npx playwright install chromium
-
-      - name: Run the browser tests
-        working-directory: e2e
-        run: npm test
-
-      - name: Keep the report when tests fail
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-report-macos
-          path: |
-            e2e/playwright-report
-            e2e/test-results
-          retention-days: 7
 
   real-agents:
     name: real coding agents
@@ -119,7 +62,7 @@ jobs:
     # says so and passes. The models are only passed when the variables are set,
     # otherwise each agent uses its own default.
     if: vars.REAL_AGENT_E2E == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, rg]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

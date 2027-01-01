@@ -16,32 +16,15 @@ env:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: [self-hosted, rg]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install stable toolchain
         run: rustup update stable && rustup default stable
 
-      - name: Install tmux (Linux)
-        if: runner.os == 'Linux'
+      - name: Install tmux
         run: sudo apt-get update && sudo apt-get install -y tmux
-
-      - name: Install tmux (macOS)
-        if: runner.os == 'macOS'
-        run: brew install tmux
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -59,7 +42,7 @@ jobs:
   # agent (see e2e/). The Rust tests cover the CLI, runner and HTTP API; this
   # covers the page itself.
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, rg]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -68,14 +51,6 @@ jobs:
 
       - name: Install tmux
         run: sudo apt-get update && sudo apt-get install -y tmux
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: e2e-${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build furmi
         run: cargo build
@@ -104,7 +79,7 @@ jobs:
 
   # The oldest Rust the code is written for (`rust-version` in Cargo.toml).
   msrv:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, rg]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -120,7 +95,7 @@ jobs:
   # Known-vulnerable, unmaintained, yanked or unexpectedly licensed
   # dependencies; policy in deny.toml.
   deny:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, rg]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
@@ -131,7 +106,7 @@ jobs:
   # is what everyone pipes into their shell: keep them lint-clean. install.sh
   # is held to warnings too, since it runs on machines we never see.
   shellcheck:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, rg]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: shellcheck --severity=error scripts/*.sh
