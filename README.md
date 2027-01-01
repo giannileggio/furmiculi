@@ -50,7 +50,7 @@ from any repo.
 
 ## Quick start
 
-Install (Linux or macOS; needs git and tmux):
+Install (Linux; needs git and tmux):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://giannileggio.com/furmi/install.sh | sh
@@ -77,8 +77,8 @@ to try next, and `furmi doctor` if something isn't running.
 
 ## Platform
 
-Linux and macOS (x86_64 and arm64). There is no Windows build: furmi shells out
-to tmux and uses Unix signals.
+Linux (x86_64 and arm64). There are no prebuilt macOS binaries after 0.14.0, and
+no Windows build: furmi shells out to tmux and uses Unix signals.
 
 ## Install
 
@@ -111,7 +111,7 @@ npx skills add giannileggio/furmiculi
 The skill tells the agent to install `furmi` if it's missing. Running
 `furmi init` later refreshes the skill to match your installed version.
 
-Prebuilt binaries are published for Linux and macOS (x86_64 and arm64); the
+Prebuilt binaries are published for Linux (x86_64 and arm64); the
 script above fetches the right one and puts `furmi` on your `PATH`. `furmi`
 then prints a one-line notice when a newer release is out (set
 `FURMI_NO_UPDATE_CHECK=1` to turn that off), and `furmi update` installs it.
