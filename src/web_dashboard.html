@@ -11,40 +11,61 @@
 <link rel="icon" type="image/png" href="/logo-dark.png" media="(prefers-color-scheme: dark)">
 <style>
   :root {
-    --bg: #f2f2f3;
-    --panel: #f2f2f3;
-    --surface: #e9e9ea;
-    --border: rgba(29,31,32,.16);
-    --text: #1d1f20;
-    --muted: #5d5d60;
-    --accent: #5980a6;
-    --accent-ink: #416180;
-    --accent-wash: #d6ebff;
-    --pending: #5d5d60;
-    --running: #416180;
-    --done: #3f7a55;
-    --failed: #b3261e;
-    --cancelled: #7a7a7d;
-    --review: #9a5b00;
+    --bg: #fbf6ee;
+    --panel: #ffffff;
+    --surface: #ffffff;
+    --card: #ffffff;
+    --border: #d9cbb8;
+    --text: #2b211b;
+    --muted: #6b594c;
+    --accent: #8a3b12;
+    --accent-ink: #8a3b12;
+    --accent-wash: #ffedc7;
+    --cta: #ffb547;
+    --on-cta: #2b211b;
+    --tile: #fff0d1;
+    --tile-ink: #714600;
+    --bar: #2b211b;
+    --bar-chip: #43352c;
+    --bar-line: #6b594c;
+    --shadow: 0 2px 10px rgba(90,60,30,.10);
+    --pending: #714600;
+    --running: #1550a8;
+    --done: #17662f;
+    --failed: #a52115;
+    --cancelled: #6b594c;
+    --review: #5b2aa8;
+    --warn: #714600;
     --chart-done: #2a78d6;
     --chart-failed: #b3261e;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #141617;
-      --panel: #141617;
-      --surface: #1c1f21;
-      --border: rgba(230,231,233,.16);
-      --text: #e6e7e9;
-      --muted: #a9a9ac;
-      --accent: #7fa6cc;
-      --accent-ink: #b5d9fd;
-      --accent-wash: #2c455d;
-      --running: #94bce3;
-      --done: #6fbf8a;
-      --failed: #f2877f;
-      --cancelled: #98989b;
-      --review: #e0a85a;
+      --bg: #1a1411;
+      --panel: #241c18;
+      --surface: #2a211c;
+      --card: #241c18;
+      --border: rgba(251,246,238,.16);
+      --text: #f4ece1;
+      --muted: #bfae9f;
+      --accent: #ffb547;
+      --accent-ink: #ffc97a;
+      --accent-wash: #3d2d17;
+      --cta: #ffb547;
+      --on-cta: #2b211b;
+      --tile: #3d2d17;
+      --tile-ink: #ffd68f;
+      --bar: #100c0a;
+      --bar-chip: #2a211c;
+      --bar-line: #4a3b31;
+      --shadow: 0 2px 10px rgba(0,0,0,.35);
+      --pending: #ffd68f;
+      --running: #9cc2ff;
+      --done: #7fd39a;
+      --failed: #ff9a8f;
+      --cancelled: #a89a8e;
+      --review: #c9adf7;
+      --warn: #ffd68f;
       --chart-done: #3987e5;
       --chart-failed: #e5645b;
     }
@@ -52,20 +73,31 @@
   /* A choice made on the page overrules the system. Same palette as the media
      query above, which is what "auto" means; keep the two in step. */
   :root[data-theme="dark"] {
-    --bg: #141617;
-    --panel: #141617;
-    --surface: #1c1f21;
-    --border: rgba(230,231,233,.16);
-    --text: #e6e7e9;
-    --muted: #a9a9ac;
-    --accent: #7fa6cc;
-    --accent-ink: #b5d9fd;
-    --accent-wash: #2c455d;
-    --running: #94bce3;
-    --done: #6fbf8a;
-    --failed: #f2877f;
-    --cancelled: #98989b;
-    --review: #e0a85a;
+    --bg: #1a1411;
+    --panel: #241c18;
+    --surface: #2a211c;
+    --card: #241c18;
+    --border: rgba(251,246,238,.16);
+    --text: #f4ece1;
+    --muted: #bfae9f;
+    --accent: #ffb547;
+    --accent-ink: #ffc97a;
+    --accent-wash: #3d2d17;
+    --cta: #ffb547;
+    --on-cta: #2b211b;
+    --tile: #3d2d17;
+    --tile-ink: #ffd68f;
+    --bar: #100c0a;
+    --bar-chip: #2a211c;
+    --bar-line: #4a3b31;
+    --shadow: 0 2px 10px rgba(0,0,0,.35);
+    --pending: #ffd68f;
+    --running: #9cc2ff;
+    --done: #7fd39a;
+    --failed: #ff9a8f;
+    --cancelled: #a89a8e;
+    --review: #c9adf7;
+    --warn: #ffd68f;
     --chart-done: #3987e5;
     --chart-failed: #e5645b;
   }
@@ -152,7 +184,7 @@
   }
   .view-head .ghost:hover { background: rgba(127,127,127,.12); }
   .view-head .ghost[hidden] { display: none; }
-  .view-head .ghost.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  .view-head .ghost.on { background: var(--cta); border-color: var(--cta); color: var(--on-cta); }
   .view-head h1 { margin: 0; font-size: 34px; line-height: 1.05; font-weight: 600; letter-spacing: -.015em; }
   .view-head p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
 
@@ -258,8 +290,8 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   header .primary {
     white-space: nowrap;
-    background: var(--accent); color: var(--bg); border: 1px solid var(--accent);
-    padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    background: var(--cta); color: var(--on-cta); border: 1px solid var(--cta);
+    padding: 6px 16px; border-radius: 12px; min-height: 38px; font-size: 13px; font-weight: 600; cursor: pointer;
   }
   header .primary:hover { filter: brightness(1.1); }
   .toast.ok { background: var(--text); }
@@ -276,7 +308,7 @@
   .empty .big { font-size: 16px; color: var(--text); margin-bottom: 6px; }
   .empty button { margin-top: 12px; }
   .btn {
-    background: var(--accent); color: var(--bg); border: 1px solid var(--accent);
+    background: var(--cta); color: var(--on-cta); border: 1px solid var(--cta);
     padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
   }
   .btn.secondary { background: none; color: var(--text); border: 1px solid var(--border); }
@@ -320,7 +352,7 @@
   ul.checks li:last-child { border-bottom: none; }
   ul.checks .ico { font-weight: 700; width: 16px; flex: none; text-align: center; }
   ul.checks .c-ok .ico { color: var(--done); }
-  ul.checks .c-warn .ico { color: var(--review); }
+  ul.checks .c-warn .ico { color: var(--warn); }
   ul.checks .c-fail .ico { color: var(--failed); }
   .modal .foot { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
   .modal .foot[hidden] { display: none; }
@@ -454,7 +486,7 @@
   .modal.logs { position: relative; }
   .ansi-1 { font-weight: 700; }
   .ansi-30 { color: var(--muted); } .ansi-31 { color: var(--failed); } .ansi-32 { color: var(--done); }
-  .ansi-33 { color: var(--review); } .ansi-34 { color: var(--accent-ink); } .ansi-35 { color: #9b59b6; }
+  .ansi-33 { color: var(--warn); } .ansi-34 { color: var(--accent-ink); } .ansi-35 { color: #9b59b6; }
   .ansi-36 { color: #1b8a8f; } .ansi-37 { color: var(--text); }
   .modal header .live {
     display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
@@ -463,7 +495,7 @@
   }
   .modal header .live[hidden] { display: none; }
   .modal header .live .dot { margin: 0; }
-  #logs-foot .cut { color: var(--review); }
+  #logs-foot .cut { color: var(--warn); }
 
   /* The bar that appears while tasks are ticked. */
   .bulk {
@@ -484,7 +516,6 @@
   .pick { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; margin: 0; }
   th.pickcell, td.pickcell { width: 28px; padding-right: 0; }
   tbody tr.picked td { background: rgba(127,127,127,.14); }
-  .copy, .chip, kbd, .modal, .notice, .toolbar select, .toolbar input, .btn { border-radius: 0; }
 
   kbd {
     font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -566,7 +597,7 @@
     aside#side nav button {
       flex: none; min-height: 42px; border: 1px solid var(--border); border-left-width: 1px; white-space: nowrap;
     }
-    aside#side nav button.active { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+    aside#side nav button.active { border-color: var(--cta); background: var(--cta); color: var(--on-cta); }
     aside#side nav button.active .count { color: inherit; }
     .view-head { padding: 14px 14px 0; }
     .view-head h1 { font-size: 28px; }
@@ -607,11 +638,113 @@
     ul.keys { grid-template-columns: 1fr; }
     ul.keys .k { justify-content: flex-start; }
   }
+  /* ---- Ant trail: the warm skin over the rules above ----
+     No web fonts: the page's policy blocks them, so it is all system type. */
+  h1, .tile .value { font-weight: 800; }
+  .view-head h1 { font-weight: 800; font-size: 38px; }
+  header { background: var(--bar); color: #fbf6ee; border-bottom: none; padding: 12px 24px; }
+  header h1 { font-weight: 800; font-size: 24px; }
+  header .ver { color: #bfae9f; }
+  header .ghost { color: #fbf6ee; border-color: var(--bar-line); border-radius: 12px; min-height: 38px; padding: 5px 14px; }
+  header :focus-visible, header .brand:focus-visible { outline-color: var(--cta); }
+  .runner-pill { border: none; border-radius: 99px; background: var(--bar-chip); padding: 4px 6px 4px 14px; min-height: 38px; }
+  .runner-pill .detail { color: #bfae9f !important; }
+  .runner-pill .dot { background: #6fd08c; width: 9px; height: 9px; }
+  .runner-pill .dot.off { background: #a89a8e; }
+  .runner-pill .linkish {
+    text-decoration: none; font-weight: 600; color: #2b211b; background: #ffd27a;
+    border-radius: 99px; padding: 4px 14px;
+  }
+  .runner-pill [data-action="runner-stop"] { background: #ffb3a8; }
+
+  aside#side { border-right: none; top: 63px; min-height: calc(100vh - 63px); }
+  aside#side nav button { border: none; border-radius: 14px; min-height: 44px; padding: 6px 10px; }
+  aside#side nav button.active { background: var(--card); box-shadow: var(--shadow); }
+  aside#side nav button::before, aside#side nav button .ico { flex: none; width: 32px; height: 32px; border-radius: 10px; }
+  aside#side nav button .ico { display: flex; align-items: center; justify-content: center; background: var(--tile); color: var(--tile-ink); }
+  aside#side nav button .ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  aside#side #projects button::before {
+    content: ""; width: 17px; height: 17px; border-radius: 0; margin: 0 2px; background: var(--tile-ink);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 5h6l2 3h10v11H3z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 5h6l2 3h10v11H3z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  .side-note { border: none; border-radius: 14px; background: var(--card); }
+
+  .btn, .view-head .ghost, .actions button, .task-view .acts button, .bulk button, form.limits button, div.limits button, .toast button {
+    border-radius: 10px;
+  }
+  .view-head .ghost, .toolbar input[type="search"], .toolbar select { border-radius: 12px; min-height: 40px; background: var(--card); padding-left: 12px; padding-right: 12px; }
+  .view-head .ghost.on { background: var(--cta); }
+  .actions button { font-weight: 600; padding: 6px 12px; min-height: 34px; border-color: transparent; background: var(--tile); color: var(--text); }
+  .actions button:hover { background: var(--tile); filter: brightness(.95); }
+  .actions button.danger { border-color: transparent; background: rgba(214,60,40,.12); color: var(--failed); }
+  .actions button[data-action="edit"] { background: rgba(42,120,214,.12); color: var(--running); }
+
+  .notice { margin: 12px 24px 0; border: none; border-radius: 14px; background: var(--accent-wash); }
+  .notice.bad, .warn { border: none; border-radius: 14px; background: rgba(214,60,40,.12); color: var(--failed); }
+  .modal { border-radius: 18px; overflow: hidden; }
+  #task-overlay .modal { border-radius: 18px 0 0 18px; }
+  .modal.ask input, form.new-task textarea, form.new-task input, form.new-task select, .task-view .prompt, .task-view pre.tail, #stats-tip { border-radius: 10px; }
+  form.limits input, form.limits select, ul.agents select.allow, ul.agents button, form.limits button, div.limits button, #logs-attempt { border-radius: 8px; }
+  .bulk { border-radius: 16px; background: var(--card); }
+  .badge { border-radius: 99px; padding: 2px 10px; }
+  .tile { border: none; border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
+
+  /* Long lists stay compact rows, in one rounded sheet. */
+  @media (min-width: 761px) {
+    table { border-collapse: separate; border-spacing: 0; border: none; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
+    tbody tr:last-child td { border-bottom: none; }
+    th:first-child, td:first-child { padding-left: 16px; }
+
+    /* Short lists (what is coming, running or wants a look) are one card a
+       task: when it runs in a tile on the left, the ask across the top. The
+       header stays, as a row of sort buttons. */
+    .cards table, .cards thead, .cards tbody { display: block; background: none; box-shadow: none; border-radius: 0; }
+    .cards thead tr { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 0 20px 8px; }
+    .cards th { display: block; width: auto; padding: 0; border: none; }
+    .cards th.col-actions { display: none; }
+    .cards tbody tr {
+      position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
+      min-height: 112px; margin-bottom: 14px; padding: 16px 20px 16px 154px;
+      border-radius: 20px; background: var(--card); box-shadow: var(--shadow);
+    }
+    .cards tbody tr td { display: block; padding: 0; border: none; background: none; min-width: 0; }
+    .cards tbody tr:hover { box-shadow: 0 4px 16px rgba(90,60,30,.22); }
+    .cards tbody tr.selected, .cards tbody tr.picked { box-shadow: 0 0 0 2px var(--accent); }
+    .cards tbody tr.selected td, .cards tbody tr.picked td { box-shadow: none; background: none; }
+    .cards td.c-when {
+      position: absolute; left: 20px; top: 16px; bottom: 16px; width: 116px; padding: 4px 6px;
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      border-radius: 16px; background: var(--tile); color: var(--tile-ink); text-align: center;
+    }
+    .cards td.c-when .rel { font-size: 19px; font-weight: 800; line-height: 1.15; }
+    .cards td.c-when { font-size: 11px; }
+    .cards td.c-when .exact, .cards td.c-when .why { color: inherit; font-size: 10px; }
+    .cards td.c-when .elapsed { font-size: 14px; font-weight: 800; }
+    .cards td.c-id { order: -1; flex: 1 1 100%; }
+    .cards td.pickcell { order: -2; width: auto; }
+    .cards td.pickcell + td.c-status + td.c-id { flex-basis: calc(100% - 40px); }
+    .cards td.c-id .summary { font-size: 16px; font-weight: 700; }
+    .cards td.c-repo, .cards td.c-node, .cards td.c-agent { display: flex; align-items: baseline; gap: 8px; color: var(--muted); }
+    .cards td .sub { margin: 0; }
+    .cards td.c-actions { margin-left: auto; }
+  }
+
+  @media (max-width: 760px) {
+    header { padding: 10px 14px; }
+    .notice { margin: 10px 14px 0; }
+    aside#side { min-height: 0; }
+    aside#side nav button { border: 1px solid var(--border); }
+    aside#side nav button.active { border-color: var(--cta); background: var(--cta); color: var(--on-cta); box-shadow: none; }
+    aside#side nav button .ico, aside#side #projects button::before { display: none; }
+    table { box-shadow: none; }
+    tbody tr { background: var(--card); border-radius: 16px; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1><a class="brand" href="/" title="furmiculi: ants in Sicilian. Back to the start"><img class="logo" id="logo" src="/logo.png" alt="" width="30" height="24"><span class="name">furmiculi</span></a></h1>
+  <h1><a class="brand" href="/" title="furmiculi: ants in Sicilian. Back to the start"><img class="logo" id="logo" src="/logo-dark.png" alt="" width="30" height="24"><span class="name">furmiculi</span></a></h1>
   <span class="ver mono" id="version" title="The furmiculi version serving this page"></span>
   <div class="runner-pill" id="runner"></div>
   <span class="spacer"></span>
@@ -1029,22 +1162,11 @@ let theme = (() => {
   catch (e) { return "auto"; }
 })();
 
-// What the page is actually showing: the choice, or the system's answer when
-// the choice is to follow it.
-function resolvedTheme() {
-  if (theme !== "auto") return theme;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 function applyTheme(choice, remember) {
   theme = choice;
   const root = document.documentElement;
   if (choice === "auto") delete root.dataset.theme;
   else root.dataset.theme = choice;
-  // The ant's artwork is two-coloured, so the wrong one is invisible: pick the
-  // variant the page is wearing.
-  const logo = document.getElementById("logo");
-  if (logo) logo.src = resolvedTheme() === "dark" ? "/logo-dark.png" : "/logo.png";
   const btn = document.getElementById("theme-toggle");
   if (btn) {
     btn.textContent = `Theme: ${THEME_LABELS[choice]}`;
@@ -1062,27 +1184,34 @@ const STATUS_LABELS = {
 // The sidebar's lists. Each is a tab, optionally narrowed to one status (the
 // finished tab holds four of them), so a view is just a tab plus a filter.
 const VIEWS = [
-  { id: "waiting", tab: "queue", label: "Waiting", count: s => s.queue.length,
+  { id: "waiting", icon: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", tab: "queue", label: "Waiting", count: s => s.queue.length,
     desc: "Queued or scheduled to start. Each one says why it hasn't started yet." },
-  { id: "drafts", tab: "drafts", saved: true, label: "Drafts", alert: true, count: s => s.drafts.length,
+  { id: "drafts", icon: "M4 20l4-1L20 7l-3-3L5 16z", tab: "drafts", saved: true, label: "Drafts", alert: true, count: s => s.drafts.length,
     desc: "Saved but not queued: nothing runs until you look it over and queue it." },
-  { id: "working", tab: "running", label: "Working", count: s => s.running.length,
+  { id: "working", icon: "M7 4l13 8-13 8z", tab: "running", label: "Working", count: s => s.running.length,
     desc: "An agent is working on these right now." },
-  { id: "review", tab: "archive", filter: "needs_review", label: "Needs review", alert: true,
+  { id: "review", icon: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", tab: "archive", filter: "needs_review", label: "Needs review", alert: true,
     count: s => s.archive.filter(r => r.status === "needs_review").length,
     desc: "The session ended without being marked done or failed. Look at the result, then decide." },
-  { id: "failed", tab: "archive", filter: "failed", label: "Failed", alert: true,
+  { id: "failed", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6", tab: "archive", filter: "failed", label: "Failed", alert: true,
     count: s => s.totals ? s.totals.failed : s.archive.filter(r => r.status === "failed").length,
     desc: "These didn't work out. The reason is shown; you can try again." },
-  { id: "finished", tab: "archive", label: "Finished", count: s => s.archive.length + s.older,
+  { id: "finished", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12l3 3 5-6", tab: "archive", label: "Finished", count: s => s.archive.length + s.older,
     desc: "Done, failed and cancelled tasks." },
-  { id: "repeating", tab: "schedules", label: "Repeating", count: s => s.schedules.length,
+  { id: "repeating", icon: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3", tab: "schedules", label: "Repeating", count: s => s.schedules.length,
     desc: "Schedules that queue a task again each time they come round." },
-  { id: "templates", tab: "templates", saved: true, label: "Templates", count: s => s.templates.length,
+  { id: "templates", icon: "M9 9h12v12H9zM5 15H3V3h12v2", tab: "templates", saved: true, label: "Templates", count: s => s.templates.length,
     desc: "Tasks to start new ones from. Use one, and it opens the New task form filled in." },
-  { id: "stats", tab: "stats", label: "Stats",
+  { id: "stats", icon: "M4 20V10M10 20V4M16 20v-7M22 20H2", tab: "stats", label: "Stats",
     desc: "How the finished tasks went." },
 ];
+// The page title of a list that wants something from the reader, with its count.
+const HEADLINES = {
+  waiting: (n, tasks) => `${n} ${tasks} waiting`,
+  working: (n, tasks) => `${n} ${tasks} at work`,
+  review: (n, tasks) => `${n} ${tasks} to review`,
+  failed: (n, tasks) => `${n} ${tasks} failed`,
+};
 // The status the tables are narrowed to (a clicked view), or null for
 // "everything".
 let filter = null;
@@ -1265,7 +1394,7 @@ function taskTable(rows, cols, empty, sortable, kind = "task") {
     const tick = pick && !canAct(r) ? `<td class="pickcell" data-label=""></td>` : pick ? `<td class="pickcell" data-label=""><input type="checkbox" class="pick" data-pick="${escapeHtml(r.id)}"
       ${picked.has(r.id) ? "checked" : ""} aria-label="Select ${escapeHtml(r.id)}"></td>` : "";
     const cells = tick + cols.map(c =>
-      `<td data-label="${escapeHtml(c.label || "")}" class="${c.mono ? "mono" : ""}">` +
+      `<td data-label="${escapeHtml(c.label || "")}" class="c-${c.key}${c.mono ? " mono" : ""}">` +
       `${c.render ? c.render(r) : escapeHtml(r[c.key])}</td>`).join("");
     const on = picked.has(r.id) ? ` class="picked"` : r.id === selected ? ` class="selected"` : "";
     return `<tr data-id="${escapeHtml(r.id)}" data-kind="${kind}"${on}>${cells}</tr>`;
@@ -1753,6 +1882,8 @@ function draw(state) {
     `<div class="empty">${query ? `Nothing matches “${escapeHtml(query)}”.` : "No repeating tasks yet."}` +
       `${query ? "" : ` A schedule is a Markdown file in <code>${escapeHtml(state.home)}/schedules</code>; see the README.`}` +
       `</div>`, false, "schedule");
+  for (const id of ["drafts", "queue", "running"]) document.getElementById(`panel-${id}`).classList.add("cards");
+  document.getElementById("panel-archive").classList.toggle("cards", filter === "needs_review");
   // The Stats view answers to the same toolbar as the finished list.
   const statRows = state.archive.filter(inWindow)
     .filter(r => !project || projectOf(r) === project)
@@ -2016,13 +2147,21 @@ function drawSide(state) {
   const navButtons = saved => VIEWS.filter(v => !!v.saved === saved).map(v => {
     const n = v.count ? v.count(scoped) : null; // Stats is not a list of anything
     return `<button data-view="${v.id}" class="${v === view ? "active" : ""}${v.alert && n ? " alert" : ""}"
-      aria-pressed="${v === view}"><span class="label">${escapeHtml(v.label)}</span>` +
+      aria-pressed="${v === view}"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${v.icon}"/></svg></span>` +
+      `<span class="label">${escapeHtml(v.label)}</span>` +
       `${n === null ? "" : `<span class="count">${n}</span>`}</button>`;
   }).join("");
   document.getElementById("views").innerHTML = navButtons(false);
   document.getElementById("views-saved").innerHTML = navButtons(true);
-  document.getElementById("view-title").textContent = view.label;
-  document.getElementById("view-desc").textContent = view.desc + (project ? ` Showing ${baseName(project)}.` : "");
+  const shown = view.count ? view.count(scoped) : 0;
+  const headline = shown && HEADLINES[view.id] ? HEADLINES[view.id](shown, shown === 1 ? "task" : "tasks") : view.label;
+  document.getElementById("view-title").textContent = headline;
+  // For the waiting list, when something next happens says more than what the list is.
+  const next = view.id === "waiting"
+    ? Math.min(...scoped.queue.map(r => Date.parse(r.when_at || "")).filter(t => t > Date.now())) : Infinity;
+  const desc = Number.isFinite(next) && state.runner.alive && !state.runner.paused
+    ? `${view.desc} Next one starts ${relTime(new Date(next).toISOString())}.` : view.desc;
+  document.getElementById("view-desc").textContent = desc + (project ? ` Showing ${baseName(project)}.` : "");
 
   const repos = projectsOf(state);
   if (project && !repos.includes(project)) project = null; // nothing left in it

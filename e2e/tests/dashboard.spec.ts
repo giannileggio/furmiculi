@@ -250,18 +250,18 @@ test.describe("with the runner off", () => {
     await page.locator("#theme-toggle").click();
     await expect(page.locator("#theme-toggle")).toHaveText("Theme: Light");
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
-      "rgb(242, 242, 243)",
+      "rgb(251, 246, 238)",
     );
     await page.locator("#theme-toggle").click();
     await expect(page.locator("#theme-toggle")).toHaveText("Theme: Dark");
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
-      "rgb(20, 22, 23)",
+      "rgb(26, 20, 17)",
     );
     await expect(page.locator("#logo")).toHaveAttribute("src", "/logo-dark.png");
 
     // The ant in the header is the README's logo, carried in the binary: it
-    // loads (so the page's policy allows its own images) and it changes with
-    // the page, since its artwork is two-coloured.
+    // loads (so the page's policy allows its own images). The header is dark in
+    // both themes, so it is always the light-on-dark artwork.
     const logo = page.locator("#logo");
     const mark = await page.request.get(`${forge.url}/logo-dark.png`);
     expect(mark.status()).toBe(200);
@@ -275,7 +275,7 @@ test.describe("with the runner off", () => {
     await expect(page.locator("#theme-toggle")).toHaveText("Theme: Dark");
     await page.locator("#theme-toggle").click();
     await expect(page.locator("#theme-toggle")).toHaveText("Theme: Auto");
-    await expect(page.locator("#logo")).toHaveAttribute("src", "/logo.png");
+    await expect(page.locator("#logo")).toHaveAttribute("src", "/logo-dark.png");
     await page.reload();
     await expect(page.locator("#theme-toggle")).toHaveText("Theme: Auto");
   });
