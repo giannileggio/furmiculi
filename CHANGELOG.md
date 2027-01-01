@@ -6,6 +6,12 @@ lists what changed between them.
 
 ## Unreleased
 
+## 0.14.1
+
+Platforms
+
+- No prebuilt macOS binaries from this release on. Releases ship Linux only (x86_64 and arm64); 0.14.0 is the last with macOS builds.
+
 ## 0.14.0
 
 Security

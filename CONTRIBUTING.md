@@ -67,7 +67,7 @@ agent, then moves to the previous release and back with `furmi update`. It needs
 the network, no agent and no token.
 
 [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) runs the release
-check on Linux and macOS, the browser suite on macOS, and — when the
+check on Linux, and — when the
 `REAL_AGENT_E2E` repository variable is set — the real agents, so a release, the
 installer or an agent's CLI changing under us turns into a red run.
 
